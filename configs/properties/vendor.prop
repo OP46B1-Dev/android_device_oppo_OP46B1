@@ -176,6 +176,7 @@ ro.incremental.enable=true
 ro.hardware.keystore_desede=true
 
 # Media
+debug.stagefright.c2inputsurface=-1
 media.aac_51_output_enabled=true
 media.stagefright.audio.deep=false
 media.stagefright.enable-aac=true
