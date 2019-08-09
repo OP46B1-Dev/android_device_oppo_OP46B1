@@ -87,7 +87,6 @@ function configure_memory_parameters() {
 }
 
 configure_memory_parameters
-echo 0 > /sys/module/lpm_levels/parameters/sleep_disabled
 
 # Post-setup services
 setprop vendor.post_boot.parsed 1
