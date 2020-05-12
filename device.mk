@@ -241,6 +241,7 @@ PRODUCT_PACKAGES += \
 PRODUCT_PACKAGES += \
     init.qcom.early_boot.sh \
     init.qcom.post_boot.sh \
+    init.qti.dcvs.sh \
     init.qcom.sh
 
 PRODUCT_PACKAGES += \
