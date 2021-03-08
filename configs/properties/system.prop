@@ -28,6 +28,7 @@ dalvik.vm.dex2oat64.enabled=true
 
 # FUSE
 persist.fuse_sdcard=true
+persist.sys.fuse.passthrough.enable=true
 
 # GPS
 persist.vendor.overlay.izat.optin=rro
