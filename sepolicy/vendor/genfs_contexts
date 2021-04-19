@@ -28,3 +28,9 @@ genfscon proc /oppoVersion       u:object_r:vendor_proc_oplus_version:s0
 
 # Camera motor
 genfscon sysfs /class/motor      u:object_r:sysfs_motor:s0
+
+# Power
+genfscon proc /sys/kernel/sched_boost    u:object_r:proc_sched_boost:s0
+genfscon sysfs /devices/platform/soc/ae00000.qcom,mdss_mdp/idle_encoder_mask    u:object_r:vendor_sysfs_graphics:s0
+genfscon sysfs /devices/platform/soc/ae00000.qcom,mdss_mdp/idle_state           u:object_r:vendor_sysfs_graphics:s0
+genfscon sysfs /devices/platform/soc/ae00000.qcom,mdss_mdp/idle_timeout_ms      u:object_r:vendor_sysfs_graphics:s0
