@@ -3,3 +3,6 @@ type vendor_persist_camera_file, file_type;
 
 # Fingerprint
 type vendor_proc_fingerprint, fs_type, proc_type;
+
+# Power
+type proc_sched_boost, proc_type, fs_type;
