@@ -215,9 +215,5 @@ echo 0 > /proc/sys/kernel/sched_boost
 # Turn on sleep modes.
 echo 0 > /sys/module/lpm_levels/parameters/sleep_disabled
 
-chown -h system /sys/devices/system/cpu/cpufreq/ondemand/sampling_rate
-chown -h system /sys/devices/system/cpu/cpufreq/ondemand/sampling_down_factor
-chown -h system /sys/devices/system/cpu/cpufreq/ondemand/io_is_busy
-
 # Post-setup services
 setprop vendor.post_boot.parsed 1
