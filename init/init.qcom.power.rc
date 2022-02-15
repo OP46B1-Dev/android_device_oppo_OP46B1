@@ -114,7 +114,11 @@ on enable-low-power
     write /sys/class/devfreq/soc:qcom,cpubw/bw_hwmon/up_scale 250
     write /sys/class/devfreq/soc:qcom,cpubw/bw_hwmon/idle_mbps 1600
 
-    write /sys/class/devfreq/soc:qcom,mincpubw/governor cpufreq
+    # Use the per-cluster compute monitors for the DDR frequency floor
+    write /sys/class/devfreq/soc:qcom,mincpu0bw/governor compute
+    write /sys/class/devfreq/soc:qcom,mincpu0bw/polling_interval 10
+    write /sys/class/devfreq/soc:qcom,mincpu6bw/governor compute
+    write /sys/class/devfreq/soc:qcom,mincpu6bw/polling_interval 10
 
     # Enable mem_latency governor for DDR scaling
     write /sys/class/devfreq/soc:qcom,memlat-cpu0/governor "mem_latency"
