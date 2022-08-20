@@ -16,6 +16,9 @@
 # Touch
 /(vendor|system/vendor)/bin/hw/vendor\.lineage\.touch-service\.OP46B1                        u:object_r:hal_lineage_touch_default_exec:s0
 
+# Metadata
+/dev/block/platform/soc/1d84000\.ufshc/by-name/logdump                                        u:object_r:metadata_block_device:s0
+
 # NFC
 /dev/pn553    u:object_r:nfc_device:s0
 
