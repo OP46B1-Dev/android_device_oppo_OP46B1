@@ -25,3 +25,6 @@
 
 # Widevine
 /(odm|vendor/odm)/bin/hw/android\.hardware\.drm@1\.[0-4]-service\.widevine                    u:object_r:vendor_hal_drm_widevine_exec:s0
+
+# WLAN
+/mnt/vendor/persist/bdwlan.bin                                                               u:object_r:vendor_persist_wcnss_service_file:s0
