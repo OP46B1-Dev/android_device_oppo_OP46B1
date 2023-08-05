@@ -28,8 +28,5 @@ ro.oppo.nw.singlecard            u:object_r:oppo_debug_prop:s0
 rild.libpath                     u:object_r:vendor_default_prop:s0
 ril.subscription.types           u:object_r:vendor_default_prop:s0
 
-# SoC
-ro.vendor.qti.soc_id             u:object_r:oppo_debug_prop:s0
-
 # Storage
 vendor.vold.serialno             u:object_r:oppo_debug_prop:s0

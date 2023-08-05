@@ -16,21 +16,18 @@
 # Touch
 /(vendor|system/vendor)/bin/hw/vendor\.lineage\.touch-service\.OP46B1                        u:object_r:hal_lineage_touch_default_exec:s0
 
-# Init
-/(vendor|system/vendor)/bin/init\.qti\.qcv\.sh                                                u:object_r:qti_init_shell_exec:s0
-
 # NFC
 /dev/pn553    u:object_r:nfc_device:s0
 
 # RMT
 /dev/mdmreason    u:object_r:mdmreason_device:s0
-/sys/devices(/platform)?/soc/[a-f0-9]+\.qcom,oembackup_sharedmem/uio/uio[0-9]+(/.*)?          u:object_r:sysfs_uio_file:s0
-/dev/block/platform/soc/1d84000\.ufshc/by-name/oppodycnvbk                                    u:object_r:modem_efs_partition_device:s0
-/dev/block/platform/soc/1d84000\.ufshc/by-name/oppostanvbk                                    u:object_r:modem_efs_partition_device:s0
-/dev/block/platform/soc/1d84000\.ufshc/by-name/oppo_sec                                       u:object_r:modem_efs_partition_device:s0
+/sys/devices(/platform)?/soc/[a-f0-9]+\.qcom,oembackup_sharedmem/uio/uio[0-9]+(/.*)?          u:object_r:vendor_sysfs_uio_file:s0
+/dev/block/platform/soc/1d84000\.ufshc/by-name/oppodycnvbk                                    u:object_r:vendor_modem_efs_partition_device:s0
+/dev/block/platform/soc/1d84000\.ufshc/by-name/oppostanvbk                                    u:object_r:vendor_modem_efs_partition_device:s0
+/dev/block/platform/soc/1d84000\.ufshc/by-name/oppo_sec                                       u:object_r:vendor_modem_efs_partition_device:s0
 
 # Reserve
 /dev/block/platform/soc/1d84000\.ufshc/by-name/opporeserve[1-5]                               u:object_r:vendor_reserve_partition:s0
 
 # Widevine
-/(odm|vendor/odm)/bin/hw/android\.hardware\.drm@1\.[0-4]-service\.widevine                    u:object_r:hal_drm_widevine_exec:s0
+/(odm|vendor/odm)/bin/hw/android\.hardware\.drm@1\.[0-4]-service\.widevine                    u:object_r:vendor_hal_drm_widevine_exec:s0
