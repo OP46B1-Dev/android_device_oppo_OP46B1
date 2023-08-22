@@ -40,9 +40,7 @@ PRODUCT_PACKAGES += \
     libsndmonitor \
     libspkrprot \
     libssrec \
-    libtinycompress \
-    libvolumelistener \
-    tinymix
+    libvolumelistener
 
 # Audio configs
 PRODUCT_COPY_FILES += \
