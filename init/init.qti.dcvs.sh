@@ -36,7 +36,7 @@ configure_monitor() {
     case " $governors " in
         *" $governor "*)
             echo "$governor" > "$node/governor" || return
-            [ "$governor" = cdspl3 ] && return 0
+            [ "$1" = l3-cdsp ] && return 0
             echo 10 > "$node/polling_interval"
             if [ "$governor" = mem_latency ]; then
                 echo 400 > "$node/mem_latency/ratio_ceil"
@@ -50,4 +50,5 @@ for cpu in 0 6; do
     configure_monitor "memlat-cpu$cpu" mem_latency
     configure_monitor "l3-cpu$cpu" mem_latency
 done
+configure_monitor l3-cdsp userspace
 configure_monitor l3-cdsp cdspl3
