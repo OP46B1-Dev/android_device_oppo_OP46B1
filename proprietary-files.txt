@@ -842,9 +842,6 @@ vendor/lib64/libscveObjectTracker_stub.so
 vendor/lib64/vendor.qti.hardware.scve.objecttracker@1.0.so
 vendor/lib64/vendor.qti.hardware.scve.panorama@1.0.so
 
-# SECCOMP policy
-vendor/etc/seccomp_policy/mediacodec.policy
-
 # Sensors
 odm/etc/sensor/config/alsps.json
 odm/etc/sensor/config/holi_ak991x_0.json
