@@ -297,7 +297,7 @@ $(call soong_config_set,surfaceflinger,udfps_lib,//$(LOCAL_PATH):libudfps_extens
 
 # USB
 PRODUCT_PACKAGES += \
-    android.hardware.usb@1.3-service.dual_role_usb \
+    android.hardware.usb-service.qti \
     android.hardware.usb.gadget-service.qti
 
 PRODUCT_PACKAGES += \
