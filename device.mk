@@ -158,6 +158,7 @@ PRODUCT_PACKAGES += \
     Launcher3OverlayOP46B1 \
     LineageSdkResOverlayOP46B1 \
     LineageSettingsProviderOverlayOP46B1 \
+    NcmTetheringOverlay \
     SettingsOverlayOP46B1 \
     SettingsProviderOverlayOP46B1 \
     SystemUIOverlayOP46B1 \
