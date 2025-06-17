@@ -78,7 +78,6 @@ BOARD_KERNEL_IMAGE_NAME := Image.gz
 BOARD_RAMDISK_USE_LZ4 := true
 TARGET_KERNEL_CONFIG := \
     vendor/sdm670-perf_defconfig \
-    vendor/debugfs.config \
     vendor/oplus/sdm710-common.config \
     vendor/oplus/$(PRODUCT_DEVICE).config
 TARGET_KERNEL_SOURCE := kernel/oppo/sdm710
