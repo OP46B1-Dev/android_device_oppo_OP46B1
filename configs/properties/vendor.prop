@@ -112,6 +112,8 @@ bluetooth.profile.pbap.server.enabled=true
 bluetooth.profile.sap.server.enabled=true
 
 # Crypto
+ro.crypto.dm_default_key.options_format.version=2
+ro.crypto.volume.contents_mode=aes-256-xts
 ro.crypto.volume.filenames_mode=aes-256-cts
 
 # DPM
