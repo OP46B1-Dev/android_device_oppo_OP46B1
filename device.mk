@@ -152,6 +152,7 @@ PRODUCT_PACKAGES += \
     ApertureOverlayOP46B1 \
     CarrierConfigOverlayOP46B1 \
     FrameworkResOverlayOP46B1 \
+    Launcher3OverlayOP46B1 \
     LineageSdkResOverlayOP46B1 \
     LineageSettingsProviderOverlayOP46B1 \
     SettingsOverlayOP46B1 \
