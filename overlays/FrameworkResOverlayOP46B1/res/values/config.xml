@@ -67,6 +67,9 @@
     <item name="config_screenBrightnessSettingMaximumFloat" format="float" type="dimen">1.0</item>
     <item name="config_screenBrightnessSettingDefaultFloat" format="float" type="dimen">0.3976378</item>
 
+    <!-- Doze brightness is 17/255 in the stock product overlay. -->
+    <item name="config_screenBrightnessDozeFloat" format="float" type="dimen">0.06667</item>
+
     <!-- Lux breakpoints for the STK2x2x. The framework prepends zero. -->
     <integer-array name="config_autoBrightnessLevels">
         <item>10</item>
