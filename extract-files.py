@@ -22,7 +22,7 @@ from extract_utils.main import (
 
 namespace_imports = [
     'device/oppo/OP46B1',
-    'hardware/qcom-caf/sdm845',
+    'hardware/qcom-caf/sm8250',
     'hardware/qcom-caf/wlan',
     'vendor/qcom/opensource/commonsys/display',
     'vendor/qcom/opensource/commonsys-intf/display',
