@@ -333,6 +333,3 @@ PRODUCT_PACKAGES += \
 # Wi-Fi Display
 PRODUCT_PACKAGES += \
     libwfdaac_vendor
-
-PRODUCT_BOOT_JARS += \
-    WfdCommon
