@@ -64,10 +64,6 @@ PRODUCT_PACKAGES += \
     vendor.oplus.hardware.motor-service.OP46B1 \
     OPlusCameraHelper
 
-# Configstore
-PRODUCT_PACKAGES += \
-    disable_configstore
-
 # DebugFS
 PRODUCT_SET_DEBUGFS_RESTRICTIONS := true
 
