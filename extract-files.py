@@ -90,6 +90,8 @@ blob_fixups: blob_fixups_user_type = {
         ),
     'vendor/etc/qdcm_calib_data_oppo18081samsung_ams641rw01_1080_2340_cmd_mode_dsi_panel.xml': blob_fixup()
         .patch_file('blob-patches/qdcm.py'),
+    'vendor/lib/libqcodec2_utils.so': blob_fixup()
+        .patch_file('blob-patches/libqcodec2_utils.py'),
     'vendor/lib64/hw/android.hardware.bluetooth@1.0-impl-qti.so': blob_fixup()
         # GENI UART PM ioctls moved in 4.19. Update both the callers (w1)
         # and the ClockOperation dispatch comparisons (w8/w9).
