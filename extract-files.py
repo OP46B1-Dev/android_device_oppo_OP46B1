@@ -88,6 +88,8 @@ blob_fixups: blob_fixups_user_type = {
             'android.media.audio.common.types-V4-cpp.so',
             'android.media.audio.common.types-V5-cpp.so'
         ),
+    'vendor/lib/libqcodec2_utils.so': blob_fixup()
+        .patch_file('blob-patches/libqcodec2_utils.py'),
     'vendor/lib64/hw/camera.qcom.so': blob_fixup()
         .add_needed('liboplus_camera_shim.so')
         .clear_symbol_version('ioctl')
