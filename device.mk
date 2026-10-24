@@ -161,6 +161,7 @@ PRODUCT_PACKAGES += \
     CarrierConfigOverlayOP46B1 \
     FrameworkResOverlayOP46B1 \
     LineageSdkResOverlayOP46B1 \
+    LineageSettingsProviderOverlayOP46B1 \
     SettingsOverlayOP46B1 \
     SettingsProviderOverlayOP46B1 \
     SystemUIOverlayOP46B1 \
