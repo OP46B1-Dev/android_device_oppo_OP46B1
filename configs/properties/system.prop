@@ -70,9 +70,6 @@ persist.rild.nitz_short_ons_1=
 persist.rild.nitz_short_ons_2=
 persist.rild.nitz_short_ons_3=
 
-# Radio
-persist.vendor.radio.atfwd.start=true
-
 # SKU properties
 ro.product.property_source_order=odm,vendor,product,system_ext,system
 
