@@ -82,6 +82,9 @@ debug.sf.enable_hwc_vds=1
 # Time services
 persist.timed.enable=true
 
+# Updater
+lineage.updater.uri=https://raw.githubusercontent.com/OP46B1-Dev/releases/main/ota/ota.json
+
 # WFD
 persist.debug.wfd.enable=1
 persist.sys.wfd.virtual=0
