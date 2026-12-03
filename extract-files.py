@@ -68,15 +68,6 @@ blob_fixups: blob_fixups_user_type = {
         'odm/lib64/libwvhidl.so'
     ): blob_fixup()
         .add_needed('libcrypto_shim.so'),
-    'odm/lib64/oplus.sensors.ssc.so': blob_fixup()
-        .binary_regex_replace(
-            b'android.sensor.tp_proximity',
-            b'android.sensor.proximity\x00\x00\x00'
-        )
-        .sig_replace(
-            '00 40 26 FA 01 00 00 A0 40', # mov w1, #0x1fa2640
-            '00 08 00 00 00 00 00 A0 40'  # mov w1, #8
-        ),
     (
         'odm/bin/hw/vendor.oplus.hardware.biometrics.fingerprint@2.1-service',
         'odm/lib64/libgf_hal_G2.so',

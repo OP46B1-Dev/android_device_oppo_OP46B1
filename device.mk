@@ -227,10 +227,6 @@ PRODUCT_COPY_FILES += \
 # Product characteristics
 PRODUCT_CHARACTERISTICS := nosdcard
 
-# Proximity Service
-PRODUCT_PACKAGES += \
-    OPlusProximityHelper
-
 # Public libraries
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/public.libraries.txt:$(TARGET_COPY_OUT_VENDOR)/etc/public.libraries.txt
@@ -263,7 +259,8 @@ PRODUCT_PACKAGES += \
 # Sensors
 PRODUCT_PACKAGES += \
     android.hardware.sensors-service.multihal \
-    sensors.oplus
+    sensors.oplus \
+    sensors.proximity.OP46B1
 
 PRODUCT_PACKAGES += \
     vendor.lineage.livedisplay-service.OP46B1 \
