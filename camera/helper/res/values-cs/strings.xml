@@ -4,13 +4,10 @@
      SPDX-License-Identifier: Apache-2.0
 -->
 <resources>
-    <string name="close">Zavřít</string>
-    <string name="raise_the_camera">Vysunout fotoaparát</string>
-    <string name="retry">Opakovat</string>
-    <string name="warning">Varování</string>
-    <string name="free_fall_detected_title">Zjištěný pád</string>
-    <string name="free_fall_detected_message">Čelní fotoaparát byl zasunut z důvodu jeho ochrany. Přejete si jej znovu použít?</string>
-    <string name="motor_cannot_go_down_message">Čelní fotoaparát nelze zasunout. Ujistěte se, že zasunutí nebrání mechanická překážka</string>
-    <string name="motor_cannot_go_up_message">Čelní fotoaparát nelze vysunout. Ujistěte se, že vysunutí nebrání mechanická překážka</string>
-    <string name="motor_press_message">Stlačováním modulu čelního fotoaparátu může dojít k poškození motorku. Vyvarujte se toho, prosím.</string>
+    <string name="close">Ukončit</string>
+    <string name="raise_the_camera">Aktivovat</string>
+    <string name="free_fall_detected_message">Byla rozpoznána kapka a fotoaparát se zasunul. Chcete pokračovat v používání fotoaparátu?</string>
+    <string name="motor_cannot_go_up_message">Vysunutí fotoaparátu selhalo. Opakujte pokus znovu.</string>
+    <string name="acknowledge">OK</string>
+    <string name="flash_cannot_go_up_message">Vysunutí blesku selhalo.</string>
 </resources>

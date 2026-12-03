@@ -4,13 +4,10 @@
      SPDX-License-Identifier: Apache-2.0
 -->
 <resources>
-    <string name="close">Fechar</string>
-    <string name="raise_the_camera">Subir a câmara</string>
-    <string name="retry">Tentar novamente</string>
-    <string name="warning">Aviso</string>
-    <string name="free_fall_detected_title">Queda livre detetada</string>
-    <string name="free_fall_detected_message">A câmara frontal foi baixada para a proteger. Gostaria de usar a câmara frontal novamente?</string>
-    <string name="motor_cannot_go_down_message">A câmara frontal não consegue baixar. Por favor, certifique-se de que não há obstrução</string>
-    <string name="motor_cannot_go_up_message">A câmara frontal não consegue subir. Por favor, certifique-se de que não há obstrução</string>
-    <string name="motor_press_message">Pressionar a câmara frontal pode danificar o motor. Por favor, evite fazê-lo.</string>
+    <string name="close">Sair</string>
+    <string name="raise_the_camera">Ativar</string>
+    <string name="free_fall_detected_message">Foi detetada uma queda e a câmara foi retraída. Continuar a utilizar a câmara?</string>
+    <string name="motor_cannot_go_up_message">Falha na extensão da câmara. Tente novamente mais tarde.</string>
+    <string name="acknowledge">OK</string>
+    <string name="flash_cannot_go_up_message">Falha na extensão do flash.</string>
 </resources>

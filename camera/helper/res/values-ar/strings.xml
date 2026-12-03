@@ -4,13 +4,10 @@
      SPDX-License-Identifier: Apache-2.0
 -->
 <resources>
-    <string name="close">إغلاق</string>
-    <string name="raise_the_camera">ارفع الكاميرا</string>
-    <string name="retry">إعادة المحاولة</string>
-    <string name="warning">تحذير</string>
-    <string name="free_fall_detected_title">تم الكشف عن سقوط حر</string>
-    <string name="free_fall_detected_message">تم خفض الكاميرا الأمامية من أجل حمايتها. هل ترغب في استخدام الكاميرا الأمامية مرة أخرى؟</string>
-    <string name="motor_cannot_go_down_message">لا يمكن سحب الكاميرا الأمامية، يرجى التأكد من عدم وجود عوائق</string>
-    <string name="motor_cannot_go_up_message">لا تستطيع الكاميرا الأمامية الظهور، يرجى التأكد من عدم وجود عوائق</string>
-    <string name="motor_press_message">قد يؤدي الضغط على الكاميرا الأمامية إلى إتلاف المحرك. يرجى تجنب القيام بذلك.</string>
+    <string name="close">خروج</string>
+    <string name="raise_the_camera">تنشيط</string>
+    <string name="free_fall_detected_message">تم اكتشاف عطل وتم سحب الكاميرا. هل تريد متابعة استخدام الكاميرا؟</string>
+    <string name="motor_cannot_go_up_message">فشل في انبثاق الكاميرا. يُرجى المحاولة مرة أخرى لاحقًا.</string>
+    <string name="acknowledge">موافق</string>
+    <string name="flash_cannot_go_up_message">فشل في انبثاق الفلاش.</string>
 </resources>

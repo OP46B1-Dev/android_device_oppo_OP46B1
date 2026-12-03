@@ -4,13 +4,10 @@
      SPDX-License-Identifier: Apache-2.0
 -->
 <resources>
-    <string name="close">ปิด</string>
-    <string name="raise_the_camera">ยกกล้องขึ้น</string>
-    <string name="retry">ลองอีกครั้ง</string>
-    <string name="warning">คำเตือน</string>
-    <string name="free_fall_detected_title">พบการตกอิสระ</string>
-    <string name="free_fall_detected_message">กล้องหน้าถูกดึงกลับเพื่อที่จะป้องกันการชำรุด คุณต้องการใช้กล้องหน้าอีกครั้งหรือไม่</string>
-    <string name="motor_cannot_go_down_message">กล้องหน้าไม่สามารถดึงกลับได้โปรดตรวจสอบให้แน่ใจว่าไม่มีสิ่งกีดขวาง</string>
-    <string name="motor_cannot_go_up_message">กล้องหน้าไม่สามารถแสดงขึ้นมาได้โปรดตรวจสอบให้แน่ใจว่าไม่มีสิ่งกีดขวาง</string>
-    <string name="motor_press_message">การกดกล้องหน้าลงไปอาจทำให้มอเตอร์เสียหายได้ โปรดหลีกเลี่ยงการทำเช่นนั้น</string>
+    <string name="close">ออก</string>
+    <string name="raise_the_camera">เปิดใช้งาน</string>
+    <string name="free_fall_detected_message">ตรวจพบการร่วงหล่นและกล้องจึงถอยกลับ ยังต้องการใช้งานกล้องหรือไม่</string>
+    <string name="motor_cannot_go_up_message">กล้องเคลื่อนออกมาไม่สำเร็จ โปรดลองอีกครั้งในภายหลัง</string>
+    <string name="acknowledge">ตกลง</string>
+    <string name="flash_cannot_go_up_message">แฟลชเคลื่อนออกมาไม่สำเร็จ</string>
 </resources>

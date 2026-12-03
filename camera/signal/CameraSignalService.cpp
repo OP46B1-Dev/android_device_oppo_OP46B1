@@ -30,7 +30,6 @@ namespace {
 
 using namespace std::chrono_literals;
 
-constexpr auto kWatchdogInterval = 5s;
 constexpr auto kCameraStateTimeout = 15s;
 constexpr auto kMotorEventTimeout = 2s;
 constexpr size_t kMaxPendingMotorEvents = 32;
@@ -197,6 +196,7 @@ Return<void> CameraSignalService::notifyCameraState(int32_t cameraId, HidlCamera
         }
     }
 
+    mCondition.notify_one();
     deliverState(delivery);
     return Void();
 }
@@ -221,20 +221,32 @@ void CameraSignalService::runWatchdog() {
         std::vector<CameraState> timedOutStates;
         {
             std::unique_lock<std::mutex> lock(mLock);
-            if (mCondition.wait_for(lock, kWatchdogInterval, [this] { return mStopping; })) {
+            if (mStopping) {
                 return;
             }
 
             const auto now = std::chrono::steady_clock::now();
+            auto nextExpiry = std::chrono::steady_clock::time_point::max();
             for (auto& [cameraId, state] : mStates) {
                 (void)cameraId;
-                if (state.state == HidlCameraState::IDLE || state.timedOut ||
-                    now - state.lastSeen < kCameraStateTimeout) {
+                if (state.state == HidlCameraState::IDLE || state.timedOut) {
+                    continue;
+                }
+                const auto expiry = state.lastSeen + kCameraStateTimeout;
+                if (expiry > now) {
+                    nextExpiry = std::min(nextExpiry, expiry);
                     continue;
                 }
                 state.timedOut = true;
                 ++state.deliveredSequence;
                 timedOutStates.push_back(state);
+            }
+            if (timedOutStates.empty()) {
+                if (nextExpiry == std::chrono::steady_clock::time_point::max()) {
+                    mCondition.wait(lock);
+                } else {
+                    mCondition.wait_until(lock, nextExpiry);
+                }
             }
         }
 

@@ -4,13 +4,10 @@
      SPDX-License-Identifier: Apache-2.0
 -->
 <resources>
-    <string name="close">Tanca</string>
-    <string name="raise_the_camera">Aixeca la càmera</string>
-    <string name="retry">Torna-ho a provar</string>
-    <string name="warning">Advertència</string>
-    <string name="free_fall_detected_title">Caiguda lliure detectada</string>
-    <string name="free_fall_detected_message">La càmera frontal s\'ha baixat per protegir-la. Us agradaria tornar a fer servir la càmera frontal?</string>
-    <string name="motor_cannot_go_down_message">La càmera frontal no es pot retreure, assegureu-vos que no hi hagi cap obstacle</string>
-    <string name="motor_cannot_go_up_message">La càmera frontal no es pot obrir, assegureu-vos que no hi hagi cap obstacle</string>
-    <string name="motor_press_message">Pressionar la càmera frontal pot danyar el motor. Eviteu fer-ho.</string>
+    <string name="close">Surt</string>
+    <string name="raise_the_camera">Activa</string>
+    <string name="free_fall_detected_message">S\'ha detectat una gota i la càmera s\'ha replegat. Voleu continuar utilitzant la càmera?</string>
+    <string name="motor_cannot_go_up_message">Error en obrir la càmera. Torneu-ho a provar més tard.</string>
+    <string name="acknowledge">D\'acord</string>
+    <string name="flash_cannot_go_up_message">Error en disparar el flaix.</string>
 </resources>

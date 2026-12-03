@@ -4,13 +4,10 @@
      SPDX-License-Identifier: Apache-2.0
 -->
 <resources>
-    <string name="close">Close</string>
-    <string name="raise_the_camera">Raise the camera</string>
-    <string name="retry">Retry</string>
-    <string name="warning">Warning</string>
-    <string name="free_fall_detected_title">Free fall detected</string>
-    <string name="free_fall_detected_message">Front facing camera has been lowered in order to protect it. Would you like to use front camera again?</string>
-    <string name="motor_cannot_go_down_message">The front facing camera cannot retract, please ensure there is no obstruction</string>
-    <string name="motor_cannot_go_up_message">The front facing camera cannot pop up, please ensure there is no obstruction</string>
-    <string name="motor_press_message">Pressing down the front facing camera can damage the motor. Please avoid doing so.</string>
+    <string name="close">Exit</string>
+    <string name="raise_the_camera">Activate</string>
+    <string name="free_fall_detected_message">A drop was detected and the camera was retracted. Continue using the camera?</string>
+    <string name="motor_cannot_go_up_message">Failed to pop up the camera. Please try again later.</string>
+    <string name="acknowledge">OK</string>
+    <string name="flash_cannot_go_up_message">Failed to pop up the flash.</string>
 </resources>

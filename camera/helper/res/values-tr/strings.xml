@@ -4,13 +4,10 @@
      SPDX-License-Identifier: Apache-2.0
 -->
 <resources>
-    <string name="close">Kapat</string>
-    <string name="raise_the_camera">Kamerayı çıkart</string>
-    <string name="retry">Tekrar dene</string>
-    <string name="warning">Uyarı</string>
-    <string name="free_fall_detected_title">Serbest düşme tespit edildi</string>
-    <string name="free_fall_detected_message">Koruma amaçlı öne bakan kamera indirildi. Ön kamerayı tekrar kullanmak ister misiniz?</string>
-    <string name="motor_cannot_go_down_message">Öne bakan kamera geri çekilemez, lütfen bir engel olmadığından emin olun</string>
-    <string name="motor_cannot_go_up_message">Öne bakan kamera açılmıyor, lütfen engel olmadığından emin olun</string>
-    <string name="motor_press_message">Öne bakan kameraya bastırmak, motora zarar verebilir. Lütfen bunu yapmaktan kaçının.</string>
+    <string name="close">Çık</string>
+    <string name="raise_the_camera">Etkinleştir</string>
+    <string name="free_fall_detected_message">Bir damla algılandı ve kamera geri çekildi. Kamerayı kullanmaya devam edilsin mi?</string>
+    <string name="motor_cannot_go_up_message">Kamera açılamadı. Lütfen daha sonra tekrar deneyin.</string>
+    <string name="acknowledge">Tamam</string>
+    <string name="flash_cannot_go_up_message">Flaş açılamadı.</string>
 </resources>

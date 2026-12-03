@@ -11,10 +11,8 @@
 #include <elf.h>
 #include <hardware/camera3.h>
 #include <hardware/camera_common.h>
-#include <hardware/gralloc.h>
 #include <link.h>
 #include <system/camera_metadata.h>
-#include <system/graphics.h>
 #include <vendor/oplus/hardware/camera/signal/1.0/types.h>
 
 #include <atomic>
@@ -23,7 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
-#include <mutex>
+#include <memory>
 #include <new>
 
 #include "SignalDispatcher.h"
@@ -34,21 +32,20 @@ using ::vendor::oplus::hardware::camera::signal::V1_0::CameraState;
 
 namespace {
 
+struct CaptureState {
+    CameraState state = CameraState::IDLE;
+    std::atomic<int32_t> configurationId{0};
+};
+
 struct WrappedCameraDevice {
     camera3_device_t device{};
     camera3_device_ops_t ops{};
     camera3_device_t* delegate = nullptr;
 
-    std::mutex lock;
     int32_t cameraId = -1;
-    CameraState state = CameraState::IDLE;
     int64_t sessionId = 0;
-    int32_t configurationId = 0;
-    uint8_t captureIntent = ANDROID_CONTROL_CAPTURE_INTENT_PREVIEW;
-    uint8_t aeMode = ANDROID_CONTROL_AE_MODE_ON;
-    uint8_t flashMode = ANDROID_FLASH_MODE_OFF;
+    std::shared_ptr<CaptureState> capture = std::make_shared<CaptureState>();
     bool frontFacing = false;
-    bool videoConfigured = false;
 };
 
 camera_module_t* gCameraModule = nullptr;
@@ -216,58 +213,21 @@ bool readByte(const camera_metadata_t* metadata, uint32_t tag, uint8_t* value) {
     return true;
 }
 
-bool hasVideoStream(const camera3_stream_configuration_t* configuration) {
-    if (configuration == nullptr || configuration->streams == nullptr) {
-        return false;
-    }
-    for (uint32_t i = 0; i < configuration->num_streams; ++i) {
-        const camera3_stream_t* stream = configuration->streams[i];
-        if (stream != nullptr && stream->stream_type != CAMERA3_STREAM_INPUT &&
-            (stream->usage & GRALLOC_USAGE_HW_VIDEO_ENCODER) != 0 &&
-            stream->data_space != HAL_DATASPACE_HEIF) {
-            return true;
-        }
-    }
-    return false;
-}
-
-CameraState deriveRearState(const WrappedCameraDevice* wrapper) {
-    if (wrapper->videoConfigured ||
-        wrapper->captureIntent == ANDROID_CONTROL_CAPTURE_INTENT_VIDEO_RECORD ||
-        wrapper->captureIntent == ANDROID_CONTROL_CAPTURE_INTENT_VIDEO_SNAPSHOT) {
-        return CameraState::REAR_VIDEO;
-    }
-    if (wrapper->aeMode == ANDROID_CONTROL_AE_MODE_ON_AUTO_FLASH ||
-        wrapper->aeMode == ANDROID_CONTROL_AE_MODE_ON_AUTO_FLASH_REDEYE) {
+CameraState deriveRearState(uint8_t aeMode, uint8_t flashMode) {
+    // The stock back-flash motor path uses FLASH_MODE and CONTROL_AE_MODE.
+    if (aeMode == ANDROID_CONTROL_AE_MODE_ON_AUTO_FLASH) {
         return CameraState::REAR_AUTO_FLASH;
     }
-    if (wrapper->aeMode == ANDROID_CONTROL_AE_MODE_ON_ALWAYS_FLASH ||
-        wrapper->flashMode == ANDROID_FLASH_MODE_SINGLE ||
-        wrapper->flashMode == ANDROID_FLASH_MODE_TORCH) {
+    if (aeMode == ANDROID_CONTROL_AE_MODE_ON_ALWAYS_FLASH || flashMode != ANDROID_FLASH_MODE_OFF) {
         return CameraState::REAR_ALWAYS_FLASH;
     }
     return CameraState::IDLE;
 }
 
-void publishState(WrappedCameraDevice* wrapper, CameraState state, bool force) {
-    if (wrapper->cameraId < 0) {
-        return;
-    }
-
-    CameraSnapshot snapshot{};
-    {
-        std::lock_guard<std::mutex> guard(wrapper->lock);
-        if (!force && wrapper->state == state) {
-            return;
-        }
-        wrapper->state = state;
-        snapshot.cameraId = wrapper->cameraId;
-        snapshot.state = state;
-        snapshot.sessionId = wrapper->sessionId;
-        snapshot.sequence = gSequence.fetch_add(1, std::memory_order_relaxed) + 1;
-        snapshot.configurationId = wrapper->configurationId;
-    }
-    SignalDispatcher::getInstance().submit(snapshot);
+CameraSnapshot makeSnapshot(const WrappedCameraDevice* wrapper, CameraState state) {
+    return {wrapper->cameraId, state, wrapper->sessionId,
+            gSequence.fetch_add(1, std::memory_order_relaxed) + 1,
+            wrapper->capture->configurationId.load(std::memory_order_relaxed)};
 }
 
 WrappedCameraDevice* unwrap(const camera3_device_t* device) {
@@ -282,22 +242,11 @@ int initializeCamera(const camera3_device_t* device, const camera3_callback_ops_
 int configureStreams(const camera3_device_t* device,
                      camera3_stream_configuration_t* configuration) {
     WrappedCameraDevice* wrapper = unwrap(device);
+    const auto capture = wrapper->capture;
     const int result = wrapper->delegate->ops->configure_streams(wrapper->delegate, configuration);
-    if (result != 0) {
-        return result;
+    if (result == 0) {
+        capture->configurationId.fetch_add(1, std::memory_order_relaxed);
     }
-
-    CameraState state;
-    {
-        std::lock_guard<std::mutex> guard(wrapper->lock);
-        ++wrapper->configurationId;
-        wrapper->videoConfigured = hasVideoStream(configuration);
-        state = wrapper->frontFacing ? CameraState::FRONT_CAMERA : deriveRearState(wrapper);
-    }
-    // Retain the last request metadata until the first request for the new
-    // configuration arrives. This avoids an artificial idle edge while moving
-    // between video and flash-assisted photo configurations.
-    publishState(wrapper, state, true);
     return result;
 }
 
@@ -314,35 +263,30 @@ const camera_metadata_t* constructDefaultRequestSettings(const camera3_device_t*
 
 int processCaptureRequest(const camera3_device_t* device, camera3_capture_request_t* request) {
     WrappedCameraDevice* wrapper = unwrap(device);
-    uint8_t captureIntent;
+    auto* delegate = wrapper->delegate;
+    auto process = delegate->ops->process_capture_request;
     uint8_t aeMode;
     uint8_t flashMode;
-    {
-        std::lock_guard<std::mutex> guard(wrapper->lock);
-        captureIntent = wrapper->captureIntent;
-        aeMode = wrapper->aeMode;
-        flashMode = wrapper->flashMode;
+    if (wrapper->frontFacing || request == nullptr || request->settings == nullptr ||
+        !readByte(request->settings, ANDROID_CONTROL_AE_MODE, &aeMode) ||
+        !readByte(request->settings, ANDROID_FLASH_MODE, &flashMode)) {
+        return process(delegate, request);
     }
-    if (request != nullptr && request->settings != nullptr) {
-        readByte(request->settings, ANDROID_CONTROL_CAPTURE_INTENT, &captureIntent);
-        readByte(request->settings, ANDROID_CONTROL_AE_MODE, &aeMode);
-        readByte(request->settings, ANDROID_FLASH_MODE, &flashMode);
-    }
-
-    const int result = wrapper->delegate->ops->process_capture_request(wrapper->delegate, request);
-    if (result != 0) {
-        return result;
+    // Camera3 serializes requests and pauses submission for reconfiguration.
+    const CameraState state = deriveRearState(aeMode, flashMode);
+    if (state == wrapper->capture->state) {
+        return process(delegate, request);
     }
 
-    CameraState state;
-    {
-        std::lock_guard<std::mutex> guard(wrapper->lock);
-        wrapper->captureIntent = captureIntent;
-        wrapper->aeMode = aeMode;
-        wrapper->flashMode = flashMode;
-        state = wrapper->frontFacing ? CameraState::FRONT_CAMERA : deriveRearState(wrapper);
+    // An error can close the device while the delegate is in flight. Keep the
+    // accepted state alive and reserve a sequence older than the closing IDLE.
+    const auto capture = wrapper->capture;
+    const auto snapshot = makeSnapshot(wrapper, state);
+    const int result = process(delegate, request);
+    if (result == 0) {
+        capture->state = state;
+        SignalDispatcher::getInstance().submit(snapshot);
     }
-    publishState(wrapper, state, false);
     return result;
 }
 
@@ -377,7 +321,7 @@ int isReconfigurationRequired(const camera3_device_t* device,
 
 int closeCamera(hw_device_t* device) {
     auto* wrapper = reinterpret_cast<WrappedCameraDevice*>(device);
-    publishState(wrapper, CameraState::IDLE, true);
+    SignalDispatcher::getInstance().submit(makeSnapshot(wrapper, CameraState::IDLE));
     const int result = wrapper->delegate->common.close(&wrapper->delegate->common);
     delete wrapper;
     return result;
@@ -408,6 +352,11 @@ int openCamera(const hw_module_t*, const char* name, hw_device_t** device) {
         return result;
     }
 
+    const int cameraId = parseCameraId(name);
+    if (cameraId < 0) {
+        return result;
+    }
+
     auto* wrapper = new (std::nothrow) WrappedCameraDevice;
     if (wrapper == nullptr) {
         __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, "failed to allocate camera wrapper");
@@ -420,11 +369,11 @@ int openCamera(const hw_module_t*, const char* name, hw_device_t** device) {
     wrapper->device.common.close = closeCamera;
     wrapper->device.ops = &wrapper->ops;
     wrapper->device.priv = wrapper;
-    wrapper->cameraId = parseCameraId(name);
+    wrapper->cameraId = cameraId;
     wrapper->sessionId = nextSessionId();
 
     camera_info info{};
-    if (wrapper->cameraId >= 0 && gCameraModule->get_camera_info != nullptr &&
+    if (gCameraModule->get_camera_info != nullptr &&
         gCameraModule->get_camera_info(wrapper->cameraId, &info) == 0) {
         wrapper->frontFacing = info.facing == CAMERA_FACING_FRONT;
     } else {
@@ -467,10 +416,8 @@ int openCamera(const hw_module_t*, const char* name, hw_device_t** device) {
     }
 
     *device = &wrapper->device.common;
-    publishState(
-            wrapper,
-            wrapper->frontFacing ? CameraState::FRONT_CAMERA : CameraState::IDLE,
-            true);
+    wrapper->capture->state = wrapper->frontFacing ? CameraState::FRONT_CAMERA : CameraState::IDLE;
+    SignalDispatcher::getInstance().submit(makeSnapshot(wrapper, wrapper->capture->state));
     return result;
 }
 

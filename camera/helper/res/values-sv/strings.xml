@@ -4,13 +4,10 @@
      SPDX-License-Identifier: Apache-2.0
 -->
 <resources>
-    <string name="close">Stäng</string>
-    <string name="raise_the_camera">Höj kameran</string>
-    <string name="retry">Försök igen</string>
-    <string name="warning">Varning</string>
-    <string name="free_fall_detected_title">Fritt fall upptäcktes</string>
-    <string name="free_fall_detected_message">Kameran har sänkts för att skydda den. Vill du använda kameran igen?</string>
-    <string name="motor_cannot_go_down_message">Kameran kan inte dras tillbaka, vänligen se till att inget hindrar den</string>
-    <string name="motor_cannot_go_up_message">Något förhindrar kameran från att skjutas ut, vänligen se till att inget hindrar den</string>
-    <string name="motor_press_message">Undvik att trycka ner kameran då detta kan skada motorn.</string>
+    <string name="close">Avsluta</string>
+    <string name="raise_the_camera">Aktivera</string>
+    <string name="free_fall_detected_message">Ett fall upptäcktes och kameran fälldes in. Fortsätta använda kameran?</string>
+    <string name="motor_cannot_go_up_message">Misslyckades att fälla ut kameran. Försök igen senare.</string>
+    <string name="acknowledge">OK</string>
+    <string name="flash_cannot_go_up_message">Misslyckades att fälla ut blixten.</string>
 </resources>
