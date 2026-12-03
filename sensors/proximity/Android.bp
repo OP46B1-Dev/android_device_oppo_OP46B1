@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: Apache-2.0
+
+cc_library_shared {
+    name: "sensors.proximity.OP46B1",
+    defaults: ["hidl_defaults"],
+    vendor: true,
+    compile_multilib: "64",
+    srcs: [
+        "ProximitySubHal.cpp",
+        "TouchPanel.cpp",
+    ],
+    header_libs: [
+        "android.hardware.sensors@2.X-multihal.header",
+        "libbase_headers",
+    ],
+    shared_libs: [
+        "android.hardware.sensors@1.0",
+        "android.hardware.sensors@2.0",
+        "android.hardware.sensors@2.0-ScopedWakelock",
+        "libdl",
+        "libhidlbase",
+        "liblog",
+        "libutils",
+    ],
+    cflags: ["-DLOG_TAG=\"OP46B1Proximity\""],
+}
