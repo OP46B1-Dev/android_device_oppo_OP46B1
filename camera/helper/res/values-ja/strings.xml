@@ -4,13 +4,10 @@
      SPDX-License-Identifier: Apache-2.0
 -->
 <resources>
-    <string name="close">閉じる</string>
-    <string name="raise_the_camera">カメラを上げる</string>
-    <string name="retry">再試行</string>
-    <string name="warning">警告</string>
-    <string name="free_fall_detected_title">落下を検出しました</string>
-    <string name="free_fall_detected_message">保護のためフロントカメラを下げました。もう一度フロントカメラを使用しますか?</string>
-    <string name="motor_cannot_go_down_message">フロントカメラを収納できません。妨げとなる物がないか確認してください。</string>
-    <string name="motor_cannot_go_up_message">フロントカメラを上げられません。妨げとなる物がないか確認してください。</string>
-    <string name="motor_press_message">フロントカメラの押し込みはモーターに損傷を与える可能性があります。お控えください。</string>
+    <string name="close">終了</string>
+    <string name="raise_the_camera">起動</string>
+    <string name="free_fall_detected_message">低下が検出され、カメラが制限されました。カメラを使用し続けますか？</string>
+    <string name="motor_cannot_go_up_message">カメラを起動できませんでした。後でやり直してください。</string>
+    <string name="acknowledge">OK</string>
+    <string name="flash_cannot_go_up_message">フラッシュを使用できませんでした。</string>
 </resources>

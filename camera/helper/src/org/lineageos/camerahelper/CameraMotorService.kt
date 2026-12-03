@@ -6,6 +6,7 @@
 
 package org.lineageos.camerahelper
 
+import android.app.ActivityManager
 import android.app.AlertDialog
 import android.app.Service
 import android.content.Intent
@@ -22,6 +23,7 @@ import android.os.ServiceManager
 import android.os.SystemClock
 import android.util.Log
 import android.view.WindowManager
+import android.widget.Toast
 import vendor.oplus.hardware.camera.signal.V1_0.CameraState
 import vendor.oplus.hardware.camera.signal.V1_0.ICameraSignal
 import vendor.oplus.hardware.camera.signal.V1_0.ICameraSignalListener
@@ -38,16 +40,19 @@ class CameraMotorService : Service() {
     private var motor: IMotor? = null
     private var fallHandler: FallHandler? = null
     private var calibrationReady = false
+    private var ownerCallbackRegistered = false
+    // Retain the last owner through close, so a release arriving from the shim
+    // can still use the foreground/background delay.
+    private val cameraOwners = mutableMapOf<Int, String>()
     private var torchCallbackRegistered = false
     @Volatile private var destroyed = false
 
     private val sessions = mutableMapOf<SessionKey, Int>()
     private val lastSequence = mutableMapOf<SessionKey, Long>()
-    private val lastConfigurationId = mutableMapOf<SessionKey, Int>()
     private val latestSessionId = mutableMapOf<Int, Long>()
     private val cameraIdsAwaitingReplay = mutableSetOf<Int>()
     private val torchStates = mutableMapOf<String, Boolean>()
-    private var torchCameraIds = setOf(DEFAULT_TORCH_CAMERA_ID)
+    private val torchInModule = mutableMapOf<String, Boolean>()
 
     private var commandedDirection = DIRECTION_UNKNOWN
     private var movingDirection = DIRECTION_UNKNOWN
@@ -55,15 +60,13 @@ class CameraMotorService : Service() {
     private var faultDirection = DIRECTION_UNKNOWN
     private val suppressedAbnormalUntilMillis = mutableMapOf<Int, Long>()
     private val staleMoveEventGuards = mutableMapOf<Int, StaleMoveEventGuard>()
-    private var downPending = false
-    private var postMoveDelayPending = false
-    private var restartAfterDown = false
+    private var cameraReleaseAtUptime = 0L
+    private var torchReleaseAtUptime = 0L
+    private var lockedRetries = 0
+    private var lastLockedRetryUptime = 0L
     private var safetyReason = SafetyReason.NONE
-    private var safetyLatchedAtMillis = 0L
-    private var safetyReleaseRequested = false
-    private var raiseAfterSafetyRelease = false
-    private var safetyTorchIds = emptySet<String>()
-    private var pendingTorchRestoreIds = emptySet<String>()
+    private var safetySessions = emptySet<SessionKey>()
+    private var resumeAfterFall = false
     private val pendingTorchDisableIds = mutableSetOf<String>()
     private var activeDialog: AlertDialog? = null
     private val lastMotorEventByCode = mutableMapOf<Int, Long>()
@@ -79,7 +82,7 @@ class CameraMotorService : Service() {
             if (destroyed) return
             stateHandler.post {
                 if (!destroyed) {
-                    handleCameraState(cameraId, state, sessionId, sequence, configurationId)
+                    handleCameraState(cameraId, state, sessionId, sequence)
                 }
             }
         }
@@ -92,17 +95,28 @@ class CameraMotorService : Service() {
         }
     }
 
+    private val ownerCallback = object : CameraManager.AvailabilityCallback() {
+        override fun onCameraOpened(cameraId: String, packageId: String) {
+            cameraId.toIntOrNull()?.let { cameraOwners[it] = packageId }
+        }
+    }
+
     private val torchCallback = object : CameraManager.TorchCallback() {
         override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
             if (destroyed) return
             if (!isMotorTorch(cameraId)) return
+            val wasEnabled = torchStates[cameraId] == true
             torchStates[cameraId] = enabled
+            if (enabled) {
+                torchReleaseAtUptime = 0L
+            } else if (wasEnabled) {
+                torchReleaseAtUptime = SystemClock.uptimeMillis() + DEFAULT_RELEASE_MILLIS
+            }
             if (!enabled) {
                 pendingTorchDisableIds.remove(cameraId)
                 cancelTorchDisableRetryIfIdle()
             }
             if (enabled && safetyReason != SafetyReason.NONE) {
-                safetyTorchIds = safetyTorchIds + cameraId
                 disableTorch(setOf(cameraId))
             }
             reconcileMotorState()
@@ -111,13 +125,11 @@ class CameraMotorService : Service() {
         override fun onTorchModeUnavailable(cameraId: String) {
             if (destroyed) return
             if (!isMotorTorch(cameraId)) return
-            if (cameraId in pendingTorchDisableIds) {
-                // Unavailable does not prove that the physical torch is off.
-                torchStates[cameraId] = true
-                scheduleTorchDisableRetry()
-            } else {
-                torchStates[cameraId] = false
+            if (torchStates.put(cameraId, false) == true) {
+                torchReleaseAtUptime = SystemClock.uptimeMillis() + DEFAULT_RELEASE_MILLIS
             }
+            pendingTorchDisableIds.remove(cameraId)
+            cancelTorchDisableRetryIfIdle()
             reconcileMotorState()
         }
     }
@@ -132,9 +144,7 @@ class CameraMotorService : Service() {
                 commandedDirection = DIRECTION_UNKNOWN
                 movingDirection = DIRECTION_UNKNOWN
                 settledDirection = DIRECTION_UNKNOWN
-                faultDirection = DIRECTION_UNKNOWN
-                clearRestartRequest()
-                cancelPostMoveDelay()
+                resetLockedRetry()
                 suppressedAbnormalUntilMillis.clear()
                 staleMoveEventGuards.clear()
                 scheduleReconnect()
@@ -172,68 +182,44 @@ class CameraMotorService : Service() {
         reconcileMotorState()
     }
 
-    private val downRunnable = Runnable {
-        downPending = false
-        if (!hasRaiseDemand() && safetyReason == SafetyReason.NONE) {
-            requestMove(IMotor.DIRECTION_DOWN, IMotor.START_NORMAL)
+    private val downRunnable = Runnable { reconcileMotorState() }
+
+    private val lockedRetryRunnable = Runnable {
+        val direction = faultDirection
+        if (direction == DIRECTION_UNKNOWN || destroyed) return@Runnable
+        val targetUp = hasRaiseDemand() && safetyReason == SafetyReason.NONE
+        if ((direction == IMotor.DIRECTION_UP) != targetUp) {
+            resetLockedRetry()
+            reconcileMotorState()
+            return@Runnable
         }
+        lockedRetries++
+        lastLockedRetryUptime = SystemClock.uptimeMillis()
+        requestMove(direction, IMotor.START_FORCE, force = true)
+        if (direction == IMotor.DIRECTION_UP && lockedRetries == 5) notifyRaiseFailure()
     }
 
-    /**
-     * Watches an in-progress move (up or down) so a lost completion event
-     * cannot leave the coordinator stuck. Once the hardware reports the motor
-     * stopped at an endpoint, the cached state is re-synchronized from the
-     * hardware and the final state is re-evaluated. No extra motor command is
-     * issued here.
-     */
+    // Recover a lost key event from the driver's actual position and motion state.
     private val moveWatchdogRunnable = object : Runnable {
         override fun run() {
-            if (destroyed) return
-            if (!moveInFlight()) return
-
-            val state = readHardwareMotorState() ?: return
-            if (state.movingDirection != DIRECTION_UNKNOWN) {
-                applyHardwareMotorState(state)
+            if (destroyed || !moveInFlight()) return
+            val target = commandedDirection
+            val state = readHardwareMotorState()
+            if (state == null || state.movingDirection != DIRECTION_UNKNOWN) {
+                if (state != null) applyHardwareMotorState(state)
                 stateHandler.postDelayed(this, MOVE_WATCHDOG_INTERVAL_MILLIS)
                 return
             }
-
-            applyHardwareMotorState(state)
-            if (state.positionDirection == IMotor.DIRECTION_UP ||
-                state.positionDirection == IMotor.DIRECTION_DOWN
-            ) {
-                // Hardware settled at an endpoint: reset the coordinator to
-                // the hardware truth before re-deciding.
-                commandedDirection = state.positionDirection
-                if (faultDirection == state.positionDirection) {
-                    faultDirection = DIRECTION_UNKNOWN
-                }
-                schedulePostMoveDelay()
+            if (target != DIRECTION_UNKNOWN && state.positionDirection != target) {
+                handleMoveAbnormal(target)
+                return
             }
-            // Stopped at MID/unknown: abnormal motor events own this case.
+            applyHardwareMotorState(state)
+            commandedDirection = state.positionDirection
+            resetLockedRetry()
+            reconcileMotorState()
         }
     }
-
-    /**
-     * After a move completes at an endpoint, wait briefly so the driver has
-     * fully settled and stale events have drained, then re-evaluate the final
-     * state. Applied symmetrically after both up and down moves.
-     */
-    private val postMoveDelayRunnable = object : Runnable {
-        override fun run() {
-            postMoveDelayPending = false
-            if (!destroyed) reconcileMotorState()
-        }
-    }
-
-    private val restartTimeoutRunnable = Runnable {
-        if (!restartAfterDown) return@Runnable
-        Log.w(TAG, "Motor restart timed out while retracting; clearing restart request")
-        restartAfterDown = false
-        reconcileMotorState()
-    }
-
-    private val safetyReleaseRunnable = Runnable { reconcileMotorState() }
 
     private val signalReplayTimeoutRunnable = Runnable {
         if (cameraIdsAwaitingReplay.isEmpty()) return@Runnable
@@ -242,7 +228,7 @@ class CameraMotorService : Service() {
         cameraIdsAwaitingReplay.clear()
         sessions.keys.removeAll { it.cameraId in unreplayedCameraIds }
         lastSequence.keys.removeAll { it.cameraId in unreplayedCameraIds }
-        lastConfigurationId.keys.removeAll { it.cameraId in unreplayedCameraIds }
+        deferCameraRelease(CAMERA_RELEASE_MILLIS)
         Log.w(
             TAG,
             "Camera signal replay timed out for ${unreplayedCameraIds.sorted()}; " +
@@ -263,8 +249,6 @@ class CameraMotorService : Service() {
         sensorManager = requireNotNull(getSystemService(SensorManager::class.java)) {
             "SensorManager unavailable"
         }
-        torchCameraIds = findTorchCameraIds()
-
         stateHandler.post { connectServices() }
     }
 
@@ -294,6 +278,7 @@ class CameraMotorService : Service() {
                     }
                     torchCallbackRegistered = false
                 }
+                if (ownerCallbackRegistered) cameraManager.unregisterAvailabilityCallback(ownerCallback)
                 fallHandler?.stop()
                 stateThread.quitSafely()
             }
@@ -325,9 +310,27 @@ class CameraMotorService : Service() {
                     IMotor.POSITION_DOWN -> IMotor.DIRECTION_DOWN
                     else -> DIRECTION_UNKNOWN
                 }
-                commandedDirection = settledDirection
-                movingDirection = DIRECTION_UNKNOWN
-                faultDirection = DIRECTION_UNKNOWN
+                movingDirection = when (service.getMoveState()) {
+                    MOTOR_MOVE_STATE_UP -> IMotor.DIRECTION_UP
+                    MOTOR_MOVE_STATE_DOWN -> IMotor.DIRECTION_DOWN
+                    else -> DIRECTION_UNKNOWN
+                }
+                if (movingDirection != DIRECTION_UNKNOWN) {
+                    settledDirection = DIRECTION_UNKNOWN
+                    stateHandler.postDelayed(moveWatchdogRunnable, MOVE_WATCHDOG_DELAY_MILLIS)
+                }
+                commandedDirection = if (movingDirection != DIRECTION_UNKNOWN) {
+                    movingDirection
+                } else {
+                    settledDirection
+                }
+                val exposed = settledDirection != IMotor.DIRECTION_DOWN
+                updateFallMonitoring(exposed)
+                if (exposed && !hasRaiseDemand()) {
+                    // The torch status and broker's session replay arrive asynchronously.
+                    deferCameraRelease(DEFAULT_RELEASE_MILLIS)
+                }
+                resetLockedRetry()
                 suppressedAbnormalUntilMillis.clear()
                 Log.i(TAG, "Motor calibration initialized")
             } catch (e: Exception) {
@@ -338,9 +341,7 @@ class CameraMotorService : Service() {
                 commandedDirection = DIRECTION_UNKNOWN
                 movingDirection = DIRECTION_UNKNOWN
                 settledDirection = DIRECTION_UNKNOWN
-                faultDirection = DIRECTION_UNKNOWN
-                clearRestartRequest()
-                cancelPostMoveDelay()
+                resetLockedRetry()
                 suppressedAbnormalUntilMillis.clear()
                 staleMoveEventGuards.clear()
                 scheduleReconnect()
@@ -397,6 +398,16 @@ class CameraMotorService : Service() {
         stateHandler.removeCallbacks(inputRetryRunnable)
         var retryNeeded = false
 
+        if (!ownerCallbackRegistered) {
+            try {
+                cameraManager.registerAvailabilityCallback(ownerCallback, stateHandler)
+                ownerCallbackRegistered = true
+            } catch (e: RuntimeException) {
+                retryNeeded = true
+                Log.e(TAG, "Unable to register camera owner callback; retrying", e)
+            }
+        }
+
         if (!torchCallbackRegistered) {
             try {
                 cameraManager.registerTorchCallback(torchCallback, stateHandler)
@@ -407,143 +418,73 @@ class CameraMotorService : Service() {
             }
         }
 
-        val detector = fallHandler ?: FallHandler(sensorManager, stateHandler, ::handleFall).also {
-            fallHandler = it
-        }
-        if (!detector.start()) retryNeeded = true
-
         if (retryNeeded) {
             stateHandler.postDelayed(inputRetryRunnable, INPUT_RETRY_DELAY_MILLIS)
         }
     }
 
-    private fun handleCameraState(
-        cameraId: Int,
-        state: Int,
-        sessionId: Long,
-        sequence: Long,
-        configurationId: Int,
-    ) {
+    private fun handleCameraState(cameraId: Int, state: Int, sessionId: Long, sequence: Long) {
         val latestSession = latestSessionId[cameraId]
         if (latestSession != null && sessionId < latestSession) return
+        val previousState = latestSession?.let { sessions[SessionKey(cameraId, it)] }
         if (latestSession == null || sessionId > latestSession) {
             latestSessionId[cameraId] = sessionId
-            sessions.keys.removeAll { it.cameraId == cameraId && it.sessionId != sessionId }
-            lastSequence.keys.removeAll { it.cameraId == cameraId && it.sessionId != sessionId }
-            lastConfigurationId.keys.removeAll {
-                it.cameraId == cameraId && it.sessionId != sessionId
-            }
+            sessions.keys.removeAll { it.cameraId == cameraId }
+            lastSequence.keys.removeAll { it.cameraId == cameraId }
         }
         val key = SessionKey(cameraId, sessionId)
         val previousSequence = lastSequence[key] ?: Long.MIN_VALUE
         if (sequence <= previousSequence) return
         lastSequence[key] = sequence
 
-        val previousState = sessions[key]
-        val previousConfigurationId = lastConfigurationId[key]
-        val replayedAfterBrokerRestart = cameraId in cameraIdsAwaitingReplay
-
         cameraIdsAwaitingReplay.remove(cameraId)
-        if (cameraIdsAwaitingReplay.isEmpty()) {
-            stateHandler.removeCallbacks(signalReplayTimeoutRunnable)
-        }
-
-        if (state == CameraState.IDLE) {
-            sessions.keys.removeAll { it.cameraId == cameraId }
-            lastConfigurationId.keys.removeAll { it.cameraId == cameraId }
-        } else {
-            sessions[key] = state
-            lastConfigurationId[key] = configurationId
-        }
-
-        if (state != CameraState.IDLE) cancelPendingDown()
-        if (!replayedAfterBrokerRestart &&
-            requiresRestart(previousState, state, previousConfigurationId, configurationId)
-        ) {
-            restartAfterDown = true
-            stateHandler.removeCallbacks(restartTimeoutRunnable)
-            stateHandler.postDelayed(restartTimeoutRunnable, RESTART_TIMEOUT_MILLIS)
+        if (cameraIdsAwaitingReplay.isEmpty()) stateHandler.removeCallbacks(signalReplayTimeoutRunnable)
+        when (state) {
+            CameraState.FRONT_CAMERA, CameraState.REAR_AUTO_FLASH, CameraState.REAR_ALWAYS_FLASH -> {
+                if (state != previousState || latestSession != sessionId) cancelPendingDown()
+                sessions[key] = state
+            }
+            else -> {
+                sessions.remove(key)
+                if (previousState != null) {
+                    val backgroundClose = previousState == CameraState.FRONT_CAMERA &&
+                        isCameraOwnerInForeground(cameraId) == false
+                    deferCameraRelease(if (backgroundClose) DEFAULT_RELEASE_MILLIS else CAMERA_RELEASE_MILLIS)
+                }
+            }
         }
         reconcileMotorState()
     }
 
-    private fun requiresRestart(
-        previousState: Int?,
-        state: Int,
-        previousConfigurationId: Int?,
-        configurationId: Int,
-    ): Boolean {
-        val videoToFlash = previousState == CameraState.REAR_VIDEO && isRearFlashState(state)
-        val flashToVideo = isRearFlashState(previousState) && state == CameraState.REAR_VIDEO
-        val videoConfigurationChanged = previousState == CameraState.REAR_VIDEO &&
-            state == CameraState.REAR_VIDEO &&
-            previousConfigurationId != configurationId
-        return videoToFlash || flashToVideo || videoConfigurationChanged
-    }
-
-    private fun isRearFlashState(state: Int?): Boolean =
-        state == CameraState.REAR_AUTO_FLASH || state == CameraState.REAR_ALWAYS_FLASH
-
     private fun reconcileMotorState() {
-        if (destroyed) return
-        if (!calibrationReady || motor == null) return
-
+        if (destroyed || !calibrationReady || motor == null) return
         maybeReleaseSafetyLatch()
-        if (safetyReason != SafetyReason.NONE) {
-            clearRestartRequest()
-            cancelPendingDown()
-            pendingTorchRestoreIds = emptySet()
-            requestMove(IMotor.DIRECTION_DOWN, IMotor.START_FORCE)
-            return
-        }
+        val targetUp = safetyReason == SafetyReason.NONE && hasRaiseDemand()
+        val direction = if (targetUp) IMotor.DIRECTION_UP else IMotor.DIRECTION_DOWN
+        if (faultDirection != DIRECTION_UNKNOWN && faultDirection != direction) resetLockedRetry()
 
-        if (postMoveDelayPending) return
-
-        if (restartAfterDown) {
-            cancelPendingDown()
-            val fullyDown = settledDirection == IMotor.DIRECTION_DOWN &&
-                movingDirection == DIRECTION_UNKNOWN
-            if (fullyDown) {
-                clearRestartRequest()
-                if (hasRaiseDemand()) {
-                    requestMove(IMotor.DIRECTION_UP, IMotor.START_NORMAL)
-                }
-            } else {
-                requestMove(IMotor.DIRECTION_DOWN, IMotor.START_NORMAL)
+        if (!targetUp && safetyReason == SafetyReason.NONE) {
+            val releaseAt = maxOf(cameraReleaseAtUptime, torchReleaseAtUptime)
+            if (SystemClock.uptimeMillis() < releaseAt) {
+                stateHandler.removeCallbacks(downRunnable)
+                stateHandler.postAtTime(downRunnable, releaseAt)
+                return
             }
-            return
         }
-
-        if (hasRaiseDemand()) {
-            cancelPendingDown()
-            requestMove(IMotor.DIRECTION_UP, IMotor.START_NORMAL)
-        } else {
-            scheduleDown()
-        }
+        requestMove(direction, IMotor.START_NORMAL)
     }
 
-    private fun hasRaiseDemand(): Boolean {
-        val cameraNeedsMotor = sessions.values.any { state ->
-            state == CameraState.FRONT_CAMERA ||
-                state == CameraState.REAR_AUTO_FLASH ||
-                state == CameraState.REAR_ALWAYS_FLASH ||
-                state == CameraState.REAR_VIDEO
-        }
-        return cameraNeedsMotor || torchStates.values.any { it } || pendingTorchRestoreIds.isNotEmpty()
+    private fun hasRaiseDemand(): Boolean =
+        sessions.isNotEmpty() || torchStates.values.any { it }
+
+    private fun deferCameraRelease(delayMillis: Long) {
+        cameraReleaseAtUptime = maxOf(cameraReleaseAtUptime, SystemClock.uptimeMillis() + delayMillis)
     }
 
-    private fun clearRestartRequest() {
-        restartAfterDown = false
-        stateHandler.removeCallbacks(restartTimeoutRunnable)
-    }
-
-    private fun scheduleDown() {
-        val alreadyGoingDown = commandedDirection == IMotor.DIRECTION_DOWN &&
-            (movingDirection == IMotor.DIRECTION_DOWN ||
-                settledDirection == IMotor.DIRECTION_DOWN)
-        if (downPending || alreadyGoingDown) return
-        downPending = true
-        stateHandler.postDelayed(downRunnable, DOWN_DEBOUNCE_MILLIS)
+    private fun cancelPendingDown() {
+        cameraReleaseAtUptime = 0L
+        torchReleaseAtUptime = 0L
+        stateHandler.removeCallbacks(downRunnable)
     }
 
     private fun moveInFlight(): Boolean =
@@ -551,22 +492,11 @@ class CameraMotorService : Service() {
             (commandedDirection != DIRECTION_UNKNOWN &&
                 settledDirection != commandedDirection)
 
-    private fun cancelPendingDown() {
-        if (!downPending) return
-        stateHandler.removeCallbacks(downRunnable)
-        downPending = false
-    }
-
-    private fun schedulePostMoveDelay() {
-        if (destroyed || postMoveDelayPending) return
-        postMoveDelayPending = true
-        stateHandler.removeCallbacks(postMoveDelayRunnable)
-        stateHandler.postDelayed(postMoveDelayRunnable, POST_MOVE_DELAY_MILLIS)
-    }
-
-    private fun cancelPostMoveDelay() {
-        postMoveDelayPending = false
-        stateHandler.removeCallbacks(postMoveDelayRunnable)
+    private fun resetLockedRetry() {
+        stateHandler.removeCallbacks(lockedRetryRunnable)
+        faultDirection = DIRECTION_UNKNOWN
+        lockedRetries = 0
+        lastLockedRetryUptime = 0L
     }
 
     private fun requestMove(direction: Int, startMode: Int, force: Boolean = false) {
@@ -575,16 +505,7 @@ class CameraMotorService : Service() {
         if (!force && faultDirection == direction) return
         val alreadyFollowingCommand = commandedDirection == direction &&
             (movingDirection == direction || settledDirection == direction)
-        if (!force && alreadyFollowingCommand) {
-            if (direction == IMotor.DIRECTION_UP) restorePendingTorchIfMotorUp()
-            return
-        }
-        if (!force && moveInFlight()) {
-            // A move is already in flight, so the opposite-direction command
-            // must wait. Completion (or the watchdog) re-evaluates the final
-            // state; no command is sent while the motor is moving.
-            return
-        }
+        if (!force && (alreadyFollowingCommand || moveInFlight())) return
 
         val service = motor ?: run {
             scheduleReconnect()
@@ -626,9 +547,7 @@ class CameraMotorService : Service() {
             commandedDirection = DIRECTION_UNKNOWN
             movingDirection = DIRECTION_UNKNOWN
             settledDirection = DIRECTION_UNKNOWN
-            faultDirection = DIRECTION_UNKNOWN
-            clearRestartRequest()
-            cancelPostMoveDelay()
+            resetLockedRetry()
             suppressedAbnormalUntilMillis.clear()
             staleMoveEventGuards.clear()
             scheduleReconnect()
@@ -643,6 +562,7 @@ class CameraMotorService : Service() {
         }
         if (movingDirection != DIRECTION_UNKNOWN) {
             settledDirection = DIRECTION_UNKNOWN
+            updateFallMonitoring(true)
             return
         }
 
@@ -651,7 +571,7 @@ class CameraMotorService : Service() {
             IMotor.POSITION_DOWN -> IMotor.DIRECTION_DOWN
             else -> DIRECTION_UNKNOWN
         }
-        if (requestedDirection == IMotor.DIRECTION_UP) restorePendingTorchIfMotorUp()
+        updateFallMonitoring(settledDirection != IMotor.DIRECTION_DOWN || requestedDirection == IMotor.DIRECTION_UP)
     }
 
     private fun readHardwareMotorState(): HardwareMotorState? {
@@ -681,116 +601,79 @@ class CameraMotorService : Service() {
         } else {
             DIRECTION_UNKNOWN
         }
+        updateFallMonitoring(movingDirection != DIRECTION_UNKNOWN || settledDirection != IMotor.DIRECTION_DOWN)
     }
 
-    private fun restorePendingTorchIfMotorUp() {
-        if (safetyReason != SafetyReason.NONE ||
-            settledDirection != IMotor.DIRECTION_UP ||
-            pendingTorchRestoreIds.isEmpty()
-        ) {
-            return
+    private fun updateFallMonitoring(exposed: Boolean) {
+        if (exposed) {
+            val detector = fallHandler ?: FallHandler(sensorManager, stateHandler, ::handleFall).also {
+                fallHandler = it
+            }
+            detector.start()
+        } else {
+            fallHandler?.stop()
         }
+    }
 
-        val restoreIds = pendingTorchRestoreIds
-        pendingTorchRestoreIds = emptySet()
-        restoreTorch(restoreIds)
+    @Suppress("DEPRECATION")
+    private fun foregroundPackage(): String? = try {
+        getSystemService(ActivityManager::class.java)?.getRunningTasks(1)
+            ?.firstOrNull()?.topActivity?.packageName
+    } catch (e: SecurityException) {
+        Log.w(TAG, "Unable to identify the foreground task", e)
+        null
+    }
+
+    private fun isCameraOwnerInForeground(cameraId: Int): Boolean? {
+        val owner = cameraOwners[cameraId] ?: return null
+        return foregroundPackage()?.let { it == owner }
     }
 
     private fun handleFall() {
-        if (destroyed) return
-        if (safetyReason != SafetyReason.NONE) {
-            val releaseWasPending = safetyReleaseRequested
-            engageSafetyLatch(SafetyReason.FALL, enabledTorchIds())
-            disableTorch()
-            if (releaseWasPending) showFallDialog()
-            return
+        if (destroyed || (safetyReason == SafetyReason.FALL && !resumeAfterFall)) return
+        latchRetraction(SafetyReason.FALL)
+        // The IRQ may already be retracting. START_NORMAL also checks the real
+        // direction in the HAL if its DOWN key is still queued.
+        val alreadyRetracting = commandedDirection == IMotor.DIRECTION_DOWN ||
+            movingDirection == IMotor.DIRECTION_DOWN
+        val atBottom = settledDirection == IMotor.DIRECTION_DOWN &&
+            commandedDirection != IMotor.DIRECTION_UP
+        if (!alreadyRetracting && !atBottom) {
+            requestMove(IMotor.DIRECTION_DOWN, IMotor.START_NORMAL, force = true)
         }
 
-        val position = try {
-            motor?.getPosition() ?: IMotor.POSITION_UNKNOWN
-        } catch (e: Exception) {
-            IMotor.POSITION_UNKNOWN
-        }
-        val motorExposed = hasRaiseDemand() ||
-            commandedDirection == IMotor.DIRECTION_UP ||
-            position != IMotor.POSITION_DOWN
-        if (!motorExposed) return
-
-        val enabledTorchIds = enabledTorchIds()
-        engageSafetyLatch(SafetyReason.FALL, enabledTorchIds)
+        val standaloneTorchOn = enabledTorchIds().isNotEmpty()
         disableTorch()
-        showFallDialog()
-    }
-
-    private fun engageSafetyLatch(
-        reason: SafetyReason,
-        restoreTorchIds: Set<String> = emptySet(),
-    ) {
-        val resetForNewFall = reason == SafetyReason.FALL && safetyReleaseRequested
-        if (safetyReason == SafetyReason.NONE || resetForNewFall) {
-            safetyReason = reason
-            safetyLatchedAtMillis = SystemClock.elapsedRealtime()
-            safetyReleaseRequested = false
-            raiseAfterSafetyRelease = false
-            safetyTorchIds = safetyTorchIds + restoreTorchIds
+        val foreground = foregroundPackage()
+        val frontCamera = sessions.any { (key, state) ->
+            state == CameraState.FRONT_CAMERA && cameraOwners[key.cameraId] != "android"
         }
-        faultDirection = DIRECTION_UNKNOWN
-        pendingTorchRestoreIds = emptySet()
+        val foregroundFillLight = sessions.any { (key, state) ->
+            state != CameraState.FRONT_CAMERA && foreground != null && cameraOwners[key.cameraId] == foreground
+        }
+        val builtInCamera = foreground in BUILT_IN_CAMERA_PACKAGES
+        reconcileMotorState()
+        if (foregroundFillLight && !builtInCamera) goHome()
+        if ((frontCamera && !standaloneTorchOn) || (foregroundFillLight && builtInCamera)) showFallDialog()
+    }
+
+    private fun latchRetraction(reason: SafetyReason) {
+        safetyReason = reason
+        safetySessions = sessions.keys.toSet()
+        resumeAfterFall = false
+        resetLockedRetry()
         cancelPendingDown()
-        cancelPostMoveDelay()
-        stateHandler.removeCallbacks(safetyReleaseRunnable)
-        val elapsed = SystemClock.elapsedRealtime() - safetyLatchedAtMillis
-        val releaseDelay = (SAFETY_MINIMUM_LATCH_MILLIS - elapsed).coerceAtLeast(0L)
-        stateHandler.postDelayed(safetyReleaseRunnable, releaseDelay)
-        requestMove(
-            IMotor.DIRECTION_DOWN,
-            IMotor.START_FORCE,
-            force = true,
-        )
-    }
-
-    private fun requestSafetyRelease() {
-        if (safetyReason == SafetyReason.NONE) return
-        safetyReleaseRequested = true
-        raiseAfterSafetyRelease = true
-        reconcileMotorState()
-    }
-
-    private fun requestSafetyDismiss() {
-        if (safetyReason == SafetyReason.NONE) return
-        safetyReleaseRequested = true
-        raiseAfterSafetyRelease = false
-        reconcileMotorState()
     }
 
     private fun maybeReleaseSafetyLatch() {
-        if (safetyReason == SafetyReason.NONE) return
-        if (!safetyReleaseRequested) {
-            if (safetyReason == SafetyReason.FALL || hasRaiseDemand()) return
-        } else if (!raiseAfterSafetyRelease && hasRaiseDemand()) {
-            return
-        }
-
-        val elapsed = SystemClock.elapsedRealtime() - safetyLatchedAtMillis
-        val remaining = SAFETY_MINIMUM_LATCH_MILLIS - elapsed
-        if (remaining > 0L) {
-            stateHandler.removeCallbacks(safetyReleaseRunnable)
-            stateHandler.postDelayed(safetyReleaseRunnable, remaining)
-            return
-        }
-
-        Log.i(TAG, "Clearing ${safetyReason.name.lowercase()} safety latch")
-        val shouldRaise = raiseAfterSafetyRelease
-        val torchIdsToRestore = safetyTorchIds
+        if (safetyReason == SafetyReason.NONE || movingDirection != DIRECTION_UNKNOWN ||
+            settledDirection != IMotor.DIRECTION_DOWN
+        ) return
+        if (!resumeAfterFall && (safetySessions.any { it in sessions } || enabledTorchIds().isNotEmpty())) return
+        if (safetyReason == SafetyReason.FALL) dismissFallDialog()
         safetyReason = SafetyReason.NONE
-        safetyReleaseRequested = false
-        raiseAfterSafetyRelease = false
-        safetyTorchIds = emptySet()
-        stateHandler.removeCallbacks(safetyReleaseRunnable)
-        if (shouldRaise) {
-            pendingTorchRestoreIds = pendingTorchRestoreIds + torchIdsToRestore
-            requestMove(IMotor.DIRECTION_UP, IMotor.START_NORMAL, force = true)
-        }
+        safetySessions = emptySet()
+        resumeAfterFall = false
     }
 
     private fun handleMotorEvent(scanCode: Int, eventTimeNanos: Long) {
@@ -825,21 +708,21 @@ class CameraMotorService : Service() {
 
         when (scanCode) {
             MOTOR_EVENT_MANUAL_TO_UP -> {
-                faultDirection = DIRECTION_UNKNOWN
-                commandedDirection = IMotor.DIRECTION_UP
-                movingDirection = IMotor.DIRECTION_UP
-                settledDirection = DIRECTION_UNKNOWN
-                reconcileMotorState()
+                if (settledDirection == IMotor.DIRECTION_UP) return
+                dismissFallDialog()
+                latchRetraction(SafetyReason.MANUAL_PULL)
+                updateFallMonitoring(true)
+                requestMove(IMotor.DIRECTION_DOWN, IMotor.START_FORCE, force = true)
             }
             MOTOR_EVENT_MANUAL_TO_DOWN -> {
-                faultDirection = DIRECTION_UNKNOWN
+                // The Hall IRQ starts the down stroke immediately after this key.
+                latchRetraction(SafetyReason.MANUAL_PRESS)
                 commandedDirection = IMotor.DIRECTION_DOWN
                 movingDirection = IMotor.DIRECTION_DOWN
                 settledDirection = DIRECTION_UNKNOWN
-                engageSafetyLatch(SafetyReason.MANUAL_PRESS)
+                stateHandler.removeCallbacks(moveWatchdogRunnable)
+                stateHandler.postDelayed(moveWatchdogRunnable, MOVE_WATCHDOG_DELAY_MILLIS)
                 disableTorch()
-                goHome()
-                showManualPressDialog()
             }
             MOTOR_EVENT_UP -> handleMoveStarted(IMotor.DIRECTION_UP)
             MOTOR_EVENT_UP_NORMAL -> handleMoveCompleted(IMotor.DIRECTION_UP)
@@ -863,13 +746,17 @@ class CameraMotorService : Service() {
         commandedDirection = direction
         movingDirection = direction
         settledDirection = DIRECTION_UNKNOWN
+        updateFallMonitoring(true)
         if (unsolicitedSafetyRetraction) {
-            Log.w(TAG, "Unsolicited motor retraction; treating it as a safety event")
-            engageSafetyLatch(SafetyReason.FALL, enabledTorchIds())
+            // The free-fall IRQ can retract the module before SensorService
+            // delivers the SSC event. Only the sensor confirms a fall for UI.
+            latchRetraction(SafetyReason.KERNEL_RETRACTION)
             disableTorch()
-            showFallDialog()
-            return
+        } else if (direction == IMotor.DIRECTION_DOWN && safetyReason == SafetyReason.MANUAL_PRESS) {
+            if (sessions.keys.any { isCameraOwnerInForeground(it.cameraId) == true }) goHome()
         }
+        stateHandler.removeCallbacks(moveWatchdogRunnable)
+        stateHandler.postDelayed(moveWatchdogRunnable, MOVE_WATCHDOG_DELAY_MILLIS)
         reconcileMotorState()
     }
 
@@ -899,11 +786,12 @@ class CameraMotorService : Service() {
         commandedDirection = direction
         if (movingDirection == direction) movingDirection = DIRECTION_UNKNOWN
         settledDirection = direction
-        if (faultDirection == direction) faultDirection = DIRECTION_UNKNOWN
+        resetLockedRetry()
+        stateHandler.removeCallbacks(moveWatchdogRunnable)
+        updateFallMonitoring(direction != IMotor.DIRECTION_DOWN)
         suppressedAbnormalUntilMillis.remove(direction)
 
-        if (direction == IMotor.DIRECTION_UP) restorePendingTorchIfMotorUp()
-        schedulePostMoveDelay()
+        reconcileMotorState()
     }
 
     private fun handleMoveAbnormal(direction: Int) {
@@ -922,18 +810,36 @@ class CameraMotorService : Service() {
         if (movingDirection == direction) movingDirection = DIRECTION_UNKNOWN
         settledDirection = DIRECTION_UNKNOWN
         commandedDirection = DIRECTION_UNKNOWN
+        stateHandler.removeCallbacks(moveWatchdogRunnable)
+        if (faultDirection != direction) resetLockedRetry()
         faultDirection = direction
-        cancelPostMoveDelay()
-        clearRestartRequest()
-        if (direction == IMotor.DIRECTION_UP) {
-            val torchIdsToRestore = pendingTorchRestoreIds + enabledTorchIds()
-            pendingTorchRestoreIds = emptySet()
-            disableTorch()
-            showMotorCannotGoUpDialog(torchIdsToRestore)
-        } else {
-            disableTorch()
-            showMotorCannotGoDownDialog()
+
+        val targetUp = safetyReason == SafetyReason.NONE && hasRaiseDemand()
+        if ((direction == IMotor.DIRECTION_UP) != targetUp) {
+            reconcileMotorState()
+            return
         }
+        val now = SystemClock.uptimeMillis()
+        val retryAt = when {
+            direction == IMotor.DIRECTION_UP && lockedRetries >= 6 -> {
+                disableTorch()
+                reconcileMotorState()
+                return
+            }
+            lockedRetries < 6 -> now + LOCKED_RECHECK_MILLIS
+            // Stock's down-lock counter skips actuation at count 8. Its timer
+            // then changes from 4 to 8 to 16 seconds before the final attempt.
+            lockedRetries == 6 -> now + LOCKED_RECHECK_MILLIS + 4_000L
+            lockedRetries <= 18 -> lastLockedRetryUptime + 4_000L
+            lockedRetries == 19 -> lastLockedRetryUptime + 8_000L
+            lockedRetries <= 21 -> lastLockedRetryUptime + 16_000L
+            else -> {
+                Log.w(TAG, "Motor remains blocked after 22 retraction retries")
+                return
+            }
+        }
+        stateHandler.removeCallbacks(lockedRetryRunnable)
+        stateHandler.postAtTime(lockedRetryRunnable, retryAt)
     }
 
     private fun consumeSuppressedAbnormal(direction: Int): Boolean {
@@ -991,21 +897,6 @@ class CameraMotorService : Service() {
         }
     }
 
-    private fun restoreTorch(cameraIds: Set<String>) {
-        for (cameraId in cameraIds) {
-            pendingTorchDisableIds.remove(cameraId)
-            try {
-                cameraManager.setTorchMode(cameraId, true)
-                torchStates[cameraId] = true
-            } catch (e: CameraAccessException) {
-                Log.w(TAG, "Unable to restore torch $cameraId", e)
-            } catch (e: SecurityException) {
-                Log.w(TAG, "Not permitted to restore torch $cameraId", e)
-            }
-        }
-        cancelTorchDisableRetryIfIdle()
-    }
-
     private fun scheduleTorchDisableRetry() {
         if (destroyed) return
         stateHandler.removeCallbacks(torchDisableRetryRunnable)
@@ -1018,66 +909,51 @@ class CameraMotorService : Service() {
         }
     }
 
+    private var fallDialog: AlertDialog? = null
+
+    private fun dismissFallDialog() {
+        mainHandler.post { fallDialog?.dismiss() }
+    }
+
     private fun showFallDialog() {
         showDialog(replaceExisting = true) {
             AlertDialog.Builder(this)
-                .setTitle(R.string.free_fall_detected_title)
-                .setMessage(R.string.free_fall_detected_message)
-                .setNegativeButton(R.string.raise_the_camera) { _, _ ->
-                    stateHandler.post { requestSafetyRelease() }
-                }
-                .setPositiveButton(R.string.close) { _, _ ->
-                    goHome()
-                    stateHandler.post { requestSafetyDismiss() }
-                }
-                .create()
-        }
-    }
-
-    private fun showMotorCannotGoUpDialog(torchIdsToRestore: Set<String>) {
-        showDialog {
-            AlertDialog.Builder(this)
-                .setTitle(R.string.warning)
-                .setMessage(R.string.motor_cannot_go_up_message)
-                .setNegativeButton(R.string.retry) { _, _ ->
+                .setTitle(R.string.free_fall_detected_message)
+                .setPositiveButton(R.string.raise_the_camera) { _, _ ->
                     stateHandler.post {
-                        if (safetyReason == SafetyReason.NONE) {
-                            faultDirection = DIRECTION_UNKNOWN
-                            pendingTorchRestoreIds = pendingTorchRestoreIds + torchIdsToRestore
-                            requestMove(IMotor.DIRECTION_UP, IMotor.START_FORCE, force = true)
+                        if (safetyReason == SafetyReason.FALL) {
+                            resumeAfterFall = true
+                            reconcileMotorState()
                         }
                     }
                 }
-                .setPositiveButton(R.string.close) { _, _ ->
-                    stateHandler.post { engageSafetyLatch(SafetyReason.USER_CLOSED) }
-                    goHome()
-                }
-                .create()
-        }
-    }
-
-    private fun showMotorCannotGoDownDialog() {
-        showDialog {
-            AlertDialog.Builder(this)
-                .setTitle(R.string.warning)
-                .setMessage(R.string.motor_cannot_go_down_message)
-                .setPositiveButton(R.string.retry) { _, _ ->
+                .setNegativeButton(R.string.close) { _, _ ->
                     stateHandler.post {
-                        faultDirection = DIRECTION_UNKNOWN
-                        requestMove(IMotor.DIRECTION_DOWN, IMotor.START_FORCE, force = true)
+                        if (safetyReason == SafetyReason.FALL &&
+                            safetySessions.any { it in sessions && isCameraOwnerInForeground(it.cameraId) == true }
+                        ) goHome()
                     }
                 }
-                .create()
+                .create().also { fallDialog = it }
         }
     }
 
-    private fun showManualPressDialog() {
-        showDialog {
-            AlertDialog.Builder(this)
-                .setTitle(R.string.warning)
-                .setMessage(R.string.motor_press_message)
-                .setPositiveButton(android.R.string.ok, null)
-                .create()
+    private fun notifyRaiseFailure() {
+        val focused = foregroundPackage()
+        val focusedState = sessions.entries.firstOrNull { (key, _) ->
+            focused != null && cameraOwners[key.cameraId] == focused
+        }?.value
+        if (focusedState == CameraState.FRONT_CAMERA) {
+            showDialog {
+                AlertDialog.Builder(this)
+                    .setTitle(R.string.motor_cannot_go_up_message)
+                    .setPositiveButton(R.string.acknowledge, null)
+                    .create()
+            }
+        } else if (focusedState != null || enabledTorchIds().isNotEmpty()) {
+            mainHandler.post {
+                if (!destroyed) Toast.makeText(this, R.string.flash_cannot_go_up_message, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -1099,8 +975,10 @@ class CameraMotorService : Service() {
             dialog.setCanceledOnTouchOutside(false)
             dialog.setOnDismissListener {
                 if (activeDialog === dialog) activeDialog = null
+                if (fallDialog === dialog) fallDialog = null
             }
             dialog.window?.setType(WindowManager.LayoutParams.TYPE_SYSTEM_ALERT)
+            dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
             dialog.show()
         }
     }
@@ -1117,25 +995,28 @@ class CameraMotorService : Service() {
         }
     }
 
-    private fun findTorchCameraIds(): Set<String> {
-        return try {
-            cameraManager.cameraIdList.filterTo(mutableSetOf()) { cameraId ->
-                val characteristics = cameraManager.getCameraCharacteristics(cameraId)
-                characteristics.get(CameraCharacteristics.LENS_FACING) ==
-                    CameraCharacteristics.LENS_FACING_BACK &&
-                    characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-            }.ifEmpty { setOf(DEFAULT_TORCH_CAMERA_ID) }
-        } catch (e: CameraAccessException) {
-            Log.w(TAG, "Unable to enumerate torch cameras", e)
-            setOf(DEFAULT_TORCH_CAMERA_ID)
-        } catch (e: SecurityException) {
-            Log.w(TAG, "Not permitted to enumerate torch cameras", e)
-            setOf(DEFAULT_TORCH_CAMERA_ID)
-        }
-    }
-
     private fun isMotorTorch(cameraId: String): Boolean {
-        return cameraId in torchCameraIds
+        torchInModule[cameraId]?.let { return it }
+        return try {
+            val characteristics = cameraManager.getCameraCharacteristics(cameraId)
+            val facing = characteristics.get(CameraCharacteristics.LENS_FACING)
+            val builtIn = facing == CameraCharacteristics.LENS_FACING_BACK ||
+                facing == CameraCharacteristics.LENS_FACING_FRONT
+            val inModule = builtIn &&
+                characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            torchInModule[cameraId] = inModule
+            inModule
+        } catch (e: CameraAccessException) {
+            // A torch callback for PCAM00's own cameras can race camera service startup.
+            // Leave the cache empty so their characteristics are checked again.
+            cameraId == "0" || cameraId == "1"
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Unable to read flash characteristics for $cameraId", e)
+            false
+        } catch (e: IllegalArgumentException) {
+            // An external camera may have disconnected since the callback was posted.
+            false
+        }
     }
 
     private fun unlinkMotorDeathRecipient() {
@@ -1166,12 +1047,13 @@ class CameraMotorService : Service() {
         NONE,
         FALL,
         MANUAL_PRESS,
-        USER_CLOSED,
+        MANUAL_PULL,
+        KERNEL_RETRACTION,
     }
 
     private companion object {
         const val TAG = "OPlusCameraHelper"
-        const val DEFAULT_TORCH_CAMERA_ID = "0"
+        val BUILT_IN_CAMERA_PACKAGES = setOf("com.oppo.camera", "org.lineageos.aperture")
         const val DIRECTION_UNKNOWN = -1
         const val NANOS_PER_MILLISECOND = 1_000_000L
         const val MOTOR_EVENT_MAX_AGE_NANOS = 2_500L * NANOS_PER_MILLISECOND
@@ -1179,14 +1061,13 @@ class CameraMotorService : Service() {
         const val RECONNECT_DELAY_MILLIS = 1_000L
         const val SIGNAL_REPLAY_TIMEOUT_MILLIS = 20_000L
         const val INPUT_RETRY_DELAY_MILLIS = 5_000L
-        const val DOWN_DEBOUNCE_MILLIS = 100L
-        const val POST_MOVE_DELAY_MILLIS = 150L
+        const val CAMERA_RELEASE_MILLIS = 900L
+        const val DEFAULT_RELEASE_MILLIS = 600L
+        const val LOCKED_RECHECK_MILLIS = 100L
         const val MOVE_WATCHDOG_DELAY_MILLIS = 1_200L
         const val MOVE_WATCHDOG_INTERVAL_MILLIS = 500L
-        const val RESTART_TIMEOUT_MILLIS = 5_000L
         const val STALE_MOVE_EVENT_SUPPRESSION_MILLIS = 2_500L
         const val TORCH_DISABLE_RETRY_MILLIS = 1_000L
-        const val SAFETY_MINIMUM_LATCH_MILLIS = 2_500L
         const val ABNORMAL_SUPPRESSION_MILLIS = 10_000L
 
         const val MOTOR_MOVE_STATE_UP = 1

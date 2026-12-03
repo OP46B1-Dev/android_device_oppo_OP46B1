@@ -4,13 +4,10 @@
      SPDX-License-Identifier: Apache-2.0
 -->
 <resources>
-    <string name="close">Κλείσιμο</string>
-    <string name="raise_the_camera">Ανύψωση κάμερας</string>
-    <string name="retry">Επανάληψη</string>
-    <string name="warning">Προσοχή</string>
-    <string name="free_fall_detected_title">Εντοπίστηκε ελεύθερη πτώση</string>
-    <string name="free_fall_detected_message">Η μπροστινή κάμερα έχει αποσυρθεί για να προστατευθεί. Θα θέλατε να χρησιμοποιήσετε ξανά την μπροστινή κάμερα;</string>
-    <string name="motor_cannot_go_down_message">Η μπροστινή κάμερα δεν μπορεί να αποσυρθεί, βεβαιωθείτε ότι δεν υπάρχει εμπόδιο</string>
-    <string name="motor_cannot_go_up_message">Η μπροστινή κάμερα δεν μπορεί να ανυψωθεί, βεβαιωθείτε ότι δεν υπάρχει εμπόδιο</string>
-    <string name="motor_press_message">Μπορεί να προκληθεί βλάβη εάν ασκείτε πίεση προς τα κάτω στην μπροστινή κάμερα. Παρακαλώ αποφύγετε να το κάνετε αυτό.</string>
+    <string name="close">Έξοδος</string>
+    <string name="raise_the_camera">Ενεργοποίηση</string>
+    <string name="free_fall_detected_message">Ανιχνεύτηκε μία σταγόνα και ανακλήθηκε η λειτουργία της κάμερας. Να συνεχιστεί η χρήση της κάμερας;</string>
+    <string name="motor_cannot_go_up_message">Αποτυχία ενεργοποίησης της κάμερας. Προσπαθήστε ξανά αργότερα.</string>
+    <string name="acknowledge">OK</string>
+    <string name="flash_cannot_go_up_message">Αποτυχία ενεργοποίησης του φλας.</string>
 </resources>

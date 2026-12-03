@@ -8,7 +8,7 @@ package org.lineageos.camerahelper
 
 import android.content.Context
 import android.os.Handler
-import android.os.Looper
+import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
@@ -19,30 +19,29 @@ import vendor.oplus.hardware.camera.signal.V1_0.ICameraSignal
 /** Loaded by system_server through config_deviceKeyHandlerClasses. */
 class KeyHandler(@Suppress("UNUSED_PARAMETER") context: Context) : DeviceKeyHandler {
     private var signal: ICameraSignal? = null
-    private val retryHandler = Handler(Looper.getMainLooper())
+    private val retryHandler = Handler(HandlerThread("CameraMotorKeys").apply { start() }.looper)
     private val pendingEvents = ArrayDeque<MotorEvent>()
-    private var retryScheduled = false
     private val retryRunnable = Runnable { drainPendingEvents() }
 
     override fun handleKeyEvent(event: KeyEvent): KeyEvent? {
         val scanCode = event.scanCode
-        if (scanCode !in MOTOR_SCAN_CODES) return event
+        if (scanCode !in MOTOR_SCAN_CODES || event.device?.name != "motor") return event
 
-        if (event.action == KeyEvent.ACTION_DOWN) {
-            enqueueEvent(
-                MotorEvent(
-                    scanCode,
-                    event.eventTime * NANOS_PER_MILLISECOND,
-                    SystemClock.elapsedRealtime(),
-                ),
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            val motorEvent = MotorEvent(
+                scanCode,
+                event.eventTime * NANOS_PER_MILLISECOND,
+                SystemClock.elapsedRealtime(),
             )
-            drainPendingEvents()
+            retryHandler.post {
+                enqueueEvent(motorEvent)
+                drainPendingEvents()
+            }
         }
 
         return null
     }
 
-    @Synchronized
     private fun enqueueEvent(event: MotorEvent) {
         if (pendingEvents.size == MAX_PENDING_EVENTS) {
             val dropped = pendingEvents.removeFirst()
@@ -51,10 +50,8 @@ class KeyHandler(@Suppress("UNUSED_PARAMETER") context: Context) : DeviceKeyHand
         pendingEvents.addLast(event)
     }
 
-    @Synchronized
     private fun drainPendingEvents() {
         retryHandler.removeCallbacks(retryRunnable)
-        retryScheduled = false
 
         while (pendingEvents.isNotEmpty()) {
             val event = pendingEvents.first()
@@ -63,9 +60,9 @@ class KeyHandler(@Suppress("UNUSED_PARAMETER") context: Context) : DeviceKeyHand
                 Log.w(TAG, "Dropping expired motor event ${event.scanCode}")
                 continue
             }
-            val service = getSignalLocked()
+            val service = getSignal()
             if (service == null) {
-                scheduleRetryLocked()
+                scheduleRetry()
                 return
             }
             try {
@@ -74,19 +71,17 @@ class KeyHandler(@Suppress("UNUSED_PARAMETER") context: Context) : DeviceKeyHand
             } catch (e: Exception) {
                 Log.e(TAG, "Unable to forward motor event ${event.scanCode}; retrying", e)
                 signal = null
-                scheduleRetryLocked()
+                scheduleRetry()
                 return
             }
         }
     }
 
-    private fun scheduleRetryLocked() {
-        if (retryScheduled) return
-        retryScheduled = true
+    private fun scheduleRetry() {
         retryHandler.postDelayed(retryRunnable, RETRY_DELAY_MILLIS)
     }
 
-    private fun getSignalLocked(): ICameraSignal? {
+    private fun getSignal(): ICameraSignal? {
         signal?.let { return it }
         return try {
             ICameraSignal.getService(SIGNAL_INSTANCE, false).also { signal = it }

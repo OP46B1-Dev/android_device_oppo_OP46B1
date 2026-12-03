@@ -4,13 +4,10 @@
      SPDX-License-Identifier: Apache-2.0
 -->
 <resources>
-    <string name="close">بستن</string>
-    <string name="raise_the_camera">دوربین را بالا ببرید</string>
-    <string name="retry">مجدد</string>
-    <string name="warning">هشدار</string>
-    <string name="free_fall_detected_title">سقوط آزاد تشخیص داده‌شد</string>
-    <string name="free_fall_detected_message">برای محافظت از دوربین جلویی گوشی آن را بسته‌ایم. آیا می‌خواهید دوباره از آن استفاده کنید؟</string>
-    <string name="motor_cannot_go_down_message">دوربین جلویی دستگاه نمی‌تواند جمع شود، مطمئن شوید مانعی جلوی آن قرار ندارد</string>
-    <string name="motor_cannot_go_up_message">دوربین جلویی دستگاه نمی‌تواند باز شود، مطمئن شوید مانعی جلوی آن قرار ندارد</string>
-    <string name="motor_press_message">فشار دادن دوربین جلویی می‌تواند باعث آسیب رسیدن به موتور آن شود. لطفا از این کار اجتناب کنید.</string>
+    <string name="close">خروج</string>
+    <string name="raise_the_camera">فعال‌سازی</string>
+    <string name="free_fall_detected_message">افتادن گوشی شما تشخیص داده شد. برای جلوگیری از آسیب‌دیدگی، دوربین جمع شد. دوربین دوباره فعال شود؟</string>
+    <string name="motor_cannot_go_up_message">دوربین را نمی‌توان بالا برد. لطفاً بعداً دوباره امتحان کنید.</string>
+    <string name="acknowledge">تأیید</string>
+    <string name="flash_cannot_go_up_message">فلاش را نمی‌توان تقویت کرد.</string>
 </resources>

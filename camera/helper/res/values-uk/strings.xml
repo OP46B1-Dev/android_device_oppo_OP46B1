@@ -4,7 +4,10 @@
      SPDX-License-Identifier: Apache-2.0
 -->
 <resources>
-    <string name="close">Закрити</string>
-    <string name="retry">Повторити</string>
-    <string name="warning">Застереження</string>
+    <string name="close">Вийти</string>
+    <string name="raise_the_camera">Активувати</string>
+    <string name="free_fall_detected_message">Камеру втягнуто, оскільки виявлено падіння телефона. Продовжити використовувати камеру?</string>
+    <string name="motor_cannot_go_up_message">Не вдалося висунути камеру. Спробуйте ще раз пізніше.</string>
+    <string name="acknowledge">Я знаю</string>
+    <string name="flash_cannot_go_up_message">Не вдалося висунути спалах.</string>
 </resources>
