@@ -27,66 +27,22 @@
 # ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #
 
-#ifdef VENDOR_EDIT
-#/*Huacai.Zhou@Tech.Kernel.MM, add oppo zram opt*/
-function oppo_configure_zram_parameters() {
-    MemTotalStr=`cat /proc/meminfo | grep MemTotal`
-    MemTotal=${MemTotalStr:16:8}
+echo 1 > /proc/sys/vm/watermark_scale_factor
+
+# Keep OPPO's 3 GiB / 4 GiB split for the 6 GiB and 8 GiB variants.
+if [ -r /sys/block/zram0/disksize ] && [ "$(cat /sys/block/zram0/disksize)" = 0 ]; then
+    read -r key mem_kb units < /proc/meminfo
+    if [ "$mem_kb" -le 6291456 ]; then
+        size=3221225472
+    else
+        size=4294967296
+    fi
 
     echo lz4 > /sys/block/zram0/comp_algorithm
-    echo 160 > /proc/sys/vm/swappiness
-    echo 60 > /proc/sys/vm/direct_swappiness
-    echo 0 > /proc/sys/vm/page-cluster
-
-    if [ -f /sys/block/zram0/disksize ]; then
-        if [ -f /sys/block/zram0/use_dedup ]; then
-            echo 1 > /sys/block/zram0/use_dedup
-        fi
-
-        if [ $MemTotal -le 524288 ]; then
-            #config 384MB zramsize with ramsize 512MB
-            echo 402653184 > /sys/block/zram0/disksize
-        elif [ $MemTotal -le 1048576 ]; then
-            #config 768MB zramsize with ramsize 1GB
-            echo 805306368 > /sys/block/zram0/disksize
-        elif [ $MemTotal -le 2097152 ]; then
-            #config 1GB+256MB zramsize with ramsize 2GB
-            echo lz4 > /sys/block/zram0/comp_algorithm
-            echo 1342177280 > /sys/block/zram0/disksize
-        elif [ $MemTotal -le 3145728 ]; then
-            #config 1.9GB zramsize with ramsize 3GB
-            echo 2040109466 > /sys/block/zram0/disksize
-            #config 680M almk threshold with ramsize 3GB
-            echo 174080 > /sys/module/lowmemorykiller/parameters/almk_totalram_threshold_pages
-        elif [ $MemTotal -le 4194304 ]; then
-            #config 2.5GB zram size with memory 4 GB
-            echo 2684354560 > /sys/block/zram0/disksize
-            #config 800M almk threshold with ramsize 4GB
-            echo 204800 > /sys/module/lowmemorykiller/parameters/almk_totalram_threshold_pages
-        elif [ $MemTotal -le 6291456 ]; then
-            #config 3GB zram size with memory 6 GB
-            echo 3221225472 > /sys/block/zram0/disksize
-            #config 1G almk threshold with ramsize 6GB
-            echo 262144 > /sys/module/lowmemorykiller/parameters/almk_totalram_threshold_pages
-        else
-            #config 4GB zram size with memory greater than 6GB
-            echo 4294967296 > /sys/block/zram0/disksize
-            #config 1.2G almk threshold with memory greater than 6GB
-            echo 314572 > /sys/module/lowmemorykiller/parameters/almk_totalram_threshold_pages
-        fi
-        mkswap /dev/block/zram0
-        swapon /dev/block/zram0 -p 32758
+    if echo "$size" > /sys/block/zram0/disksize; then
+        mkswap /dev/block/zram0 && swapon /dev/block/zram0 -p 32758
     fi
-}
-#endif /*VENDOR_EDIT*/
-
-function configure_memory_parameters() {
-    echo 100 > /proc/sys/vm/swappiness
-    echo 1 > /proc/sys/vm/watermark_scale_factor
-    oppo_configure_zram_parameters
-}
-
-configure_memory_parameters
+fi
 
 # Post-setup services
 setprop vendor.post_boot.parsed 1
