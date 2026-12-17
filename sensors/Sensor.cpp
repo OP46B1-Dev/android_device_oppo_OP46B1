@@ -17,502 +17,171 @@
 
 #include "Sensor.h"
 
-#include <fcntl.h>
-#include <poll.h>
-#include <unistd.h>
-#include <utils/Log.h>
-#include <utils/SystemClock.h>
+#include "TouchInput.h"
 
-#include <cmath>
-#include <sstream>
+#include <poll.h>
+#include <sys/eventfd.h>
+#include <utils/Log.h>
+
+#include <cerrno>
+#include <utility>
+
+namespace android::hardware::sensors::V2_1::subhal::implementation {
+
+using ::android::base::unique_fd;
+using ::android::hardware::sensors::V1_0::SensorFlagBits;
 
 namespace {
+constexpr char kDoubleTap[] = "/proc/touchpanel/double_tap_enable";
+constexpr char kFingerprintWake[] = "/proc/touchpanel/fp_wake_enable";
+constexpr int kRetryMs = 1000;
+}  // namespace
 
-// Read the single integer state from the fp_state node. Returns true when the
-// touchpanel driver is signalling "finger on UDFPS icon".
-static bool readFpState(int fd) {
-    char buffer[32];
-    int state = 0;
-
-    if (lseek(fd, 0, SEEK_SET)) {
-        ALOGE("failed to seek: %d", errno);
-        return false;
-    }
-
-    int rc = read(fd, &buffer, sizeof(buffer));
-    if (rc < 0) {
-        ALOGE("failed to read fp_state: %d", errno);
-        return false;
-    }
-
-    if (sscanf(buffer, "%d", &state) < 1) {
-        ALOGE("failed to parse fp_state");
-        return false;
-    }
-
-    return state > 0;
+bool Sensor::setGestureEnabled(bool enable) const {
+    // The fingerprint HAL owns fp_enable for the entire capture. Disarming
+    // this one-shot sensor must not cut off Goodix during the doze pulse.
+    const char* path = mGesture == Gesture::FingerprintDown ? kFingerprintWake : kDoubleTap;
+    unique_fd fd(TEMP_FAILURE_RETRY(open(path, O_WRONLY | O_CLOEXEC)));
+    return fd.get() >= 0 && TEMP_FAILURE_RETRY(write(fd.get(), enable ? "1" : "0", 1)) == 1;
 }
 
-}  // anonymous namespace
-
-namespace android {
-namespace hardware {
-namespace sensors {
-namespace V2_1 {
-namespace subhal {
-namespace implementation {
-
-using ::android::hardware::sensors::V1_0::MetaDataEventType;
-using ::android::hardware::sensors::V1_0::OperationMode;
-using ::android::hardware::sensors::V1_0::Result;
-using ::android::hardware::sensors::V1_0::SensorFlagBits;
-using ::android::hardware::sensors::V1_0::SensorStatus;
-using ::android::hardware::sensors::V2_1::Event;
-using ::android::hardware::sensors::V2_1::SensorInfo;
-using ::android::hardware::sensors::V2_1::SensorType;
-
-Sensor::Sensor(int32_t sensorHandle, ISensorsEventCallback* callback)
-    : mIsEnabled(false),
-      mSamplingPeriodNs(0),
-      mLastSampleTimeNs(0),
-      mCallback(callback),
-      mMode(OperationMode::NORMAL) {
-    mSensorInfo.sensorHandle = sensorHandle;
+Sensor::Sensor(int32_t handle, Gesture gesture, ISensorsEventCallback* callback)
+    : mGesture(gesture), mCallback(callback), mWakeFd(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)) {
+    LOG_ALWAYS_FATAL_IF(mWakeFd.get() < 0, "Failed to create sensor eventfd: %m");
+    const bool udfps = gesture == Gesture::FingerprintDown;
+    mSensorInfo.sensorHandle = handle;
     mSensorInfo.vendor = "The LineageOS Project";
     mSensorInfo.version = 1;
-    constexpr int64_t kDefaultMaxDelayNs = 1000 * 1000 * 1000;
-    mSensorInfo.maxDelay = kDefaultMaxDelayNs;
-    mSensorInfo.fifoReservedEventCount = 0;
-    mSensorInfo.fifoMaxEventCount = 0;
-    mSensorInfo.requiredPermission = "";
-    mSensorInfo.flags = 0;
-    mRunThread = std::thread(startThread, this);
+    mSensorInfo.minDelay = -1;
+    mSensorInfo.maxRange = 2048.0f;
+    mSensorInfo.resolution = 1.0f;
+    mSensorInfo.flags = SensorFlagBits::ONE_SHOT_MODE | SensorFlagBits::WAKE_UP;
+    mSensorInfo.name = udfps ? "UDFPS Sensor" : "Double Tap Sensor";
+    mSensorInfo.type = static_cast<SensorType>(
+            static_cast<int32_t>(SensorType::DEVICE_PRIVATE_BASE) + (udfps ? 1 : 2));
+    mSensorInfo.typeAsString = udfps ? "org.lineageos.sensor.udfps"
+                                    : "org.lineageos.sensor.double_tap";
+    mThread = std::thread(&Sensor::run, this);
 }
 
 Sensor::~Sensor() {
-    // Ensure that lock is unlocked before calling mRunThread.join() or a
+    // Ensure that lock is unlocked before calling mThread.join() or a
     // deadlock will occur.
     {
-        std::unique_lock<std::mutex> lock(mRunMutex);
-        mStopThread = true;
-        mIsEnabled = false;
-        mWaitCV.notify_all();
+        std::lock_guard lock(mMutex);
+        mStopping = true;
+        mEnabled = false;
+        updateInputLocked();
+        wakeLocked();
     }
-    mRunThread.join();
+    mThread.join();
 }
 
-const SensorInfo& Sensor::getSensorInfo() const {
-    return mSensorInfo;
+void Sensor::wakeLocked() {
+    eventfd_t value = 1;
+    TEMP_FAILURE_RETRY(write(mWakeFd.get(), &value, sizeof(value)));
 }
 
-void Sensor::batch(int64_t samplingPeriodNs) {
-    samplingPeriodNs = std::clamp(
-            samplingPeriodNs,
-            static_cast<int64_t>(mSensorInfo.minDelay) * 1000,
-            static_cast<int64_t>(mSensorInfo.maxDelay) * 1000);
-
-    if (mSamplingPeriodNs != samplingPeriodNs) {
-        mSamplingPeriodNs = samplingPeriodNs;
-        // Wake up the 'run' thread to check if a new event should be generated now
-        mWaitCV.notify_all();
+bool Sensor::updateInputLocked() {
+    const bool active = mEnabled && mMode == OperationMode::NORMAL;
+    if (!active) {
+        mInput.reset();
+    } else if (!mInput) {
+        // Preserve the first event and discard any queued before this activation.
+        auto fd = op46b1::openInput();
+        if (fd.get() < 0) return false;
+        mInput = std::make_shared<unique_fd>(std::move(fd));
     }
+
+    // The first write also clears a stale request after a service restart.
+    if (mArmed != active) {
+        if (!setGestureEnabled(active)) {
+            mArmed.reset();
+            mInput.reset();
+            return false;
+        }
+        mArmed = active;
+    }
+    return true;
 }
 
 void Sensor::activate(bool enable) {
-    std::lock_guard<std::mutex> lock(mRunMutex);
-    if (mIsEnabled != enable) {
-        mIsEnabled = enable;
-        mWaitCV.notify_all();
-    }
-}
-
-Result Sensor::flush() {
-    // Only generate a flush complete event if the sensor is enabled and if the sensor is not a
-    // one-shot sensor.
-    if (!mIsEnabled) {
-        return Result::BAD_VALUE;
-    }
-
-    // Note: If a sensor supports batching, write all of the currently batched events for the sensor
-    // to the Event FMQ prior to writing the flush complete event.
-    Event ev;
-    ev.sensorHandle = mSensorInfo.sensorHandle;
-    ev.sensorType = SensorType::META_DATA;
-    ev.u.meta.what = MetaDataEventType::META_DATA_FLUSH_COMPLETE;
-    std::vector<Event> evs{ev};
-    mCallback->postEvents(evs, isWakeUpSensor());
-
-    return Result::OK;
-}
-
-void Sensor::startThread(Sensor* sensor) {
-    sensor->run();
-}
-
-void Sensor::run() {
-    std::unique_lock<std::mutex> runLock(mRunMutex);
-    constexpr int64_t kNanosecondsInSeconds = 1000 * 1000 * 1000;
-
-    while (!mStopThread) {
-        if (!mIsEnabled || mMode == OperationMode::DATA_INJECTION) {
-            mWaitCV.wait(runLock, [&] {
-                return ((mIsEnabled && mMode == OperationMode::NORMAL) || mStopThread);
-            });
-        } else {
-            timespec curTime;
-            clock_gettime(CLOCK_REALTIME, &curTime);
-            int64_t now = (curTime.tv_sec * kNanosecondsInSeconds) + curTime.tv_nsec;
-            int64_t nextSampleTime = mLastSampleTimeNs + mSamplingPeriodNs;
-
-            if (now >= nextSampleTime) {
-                mLastSampleTimeNs = now;
-                nextSampleTime = mLastSampleTimeNs + mSamplingPeriodNs;
-                mCallback->postEvents(readEvents(), isWakeUpSensor());
-            }
-
-            mWaitCV.wait_for(runLock, std::chrono::nanoseconds(nextSampleTime - now));
-        }
-    }
-}
-
-bool Sensor::isWakeUpSensor() {
-    return mSensorInfo.flags & static_cast<uint32_t>(SensorFlagBits::WAKE_UP);
-}
-
-std::vector<Event> Sensor::readEvents() {
-    std::vector<Event> events;
-    Event event;
-    event.sensorHandle = mSensorInfo.sensorHandle;
-    event.sensorType = mSensorInfo.type;
-    event.timestamp = ::android::elapsedRealtimeNano();
-    event.u.vec3.x = 0;
-    event.u.vec3.y = 0;
-    event.u.vec3.z = 0;
-    event.u.vec3.status = SensorStatus::ACCURACY_HIGH;
-    events.push_back(event);
-    return events;
+    std::lock_guard lock(mMutex);
+    if (mEnabled == enable) return;
+    mEnabled = enable;
+    updateInputLocked();
+    wakeLocked();
 }
 
 void Sensor::setOperationMode(OperationMode mode) {
-    std::lock_guard<std::mutex> lock(mRunMutex);
-    if (mMode != mode) {
-        mMode = mode;
-        mWaitCV.notify_all();
-    }
+    std::lock_guard lock(mMutex);
+    if (mMode == mode) return;
+    mMode = mode;
+    updateInputLocked();
+    wakeLocked();
 }
 
-bool Sensor::supportsDataInjection() const {
-    return mSensorInfo.flags & static_cast<uint32_t>(SensorFlagBits::DATA_INJECTION);
+Result Sensor::injectEvent(const Event& event) const {
+    return event.sensorType == SensorType::ADDITIONAL_INFO ? Result::OK : Result::INVALID_OPERATION;
 }
 
-Result Sensor::injectEvent(const Event& event) {
-    Result result = Result::OK;
-    if (event.sensorType == SensorType::ADDITIONAL_INFO) {
-        // When in OperationMode::NORMAL, SensorType::ADDITIONAL_INFO is used to push operation
-        // environment data into the device.
-    } else if (!supportsDataInjection()) {
-        result = Result::INVALID_OPERATION;
-    } else if (mMode == OperationMode::DATA_INJECTION) {
-        mCallback->postEvents(std::vector<Event>{event}, isWakeUpSensor());
-    } else {
-        result = Result::BAD_VALUE;
-    }
-    return result;
-}
+void Sensor::run() {
+    std::unique_lock lock(mMutex);
+    while (!mStopping) {
+        const bool ready = updateInputLocked();
+        auto input = mInput;
+        pollfd fds[] = {{mWakeFd.get(), POLLIN, 0}, {input ? input->get() : -1, POLLIN, 0}};
+        lock.unlock();
+        int rc = TEMP_FAILURE_RETRY(poll(fds, 2, ready ? -1 : kRetryMs));
+        lock.lock();
+        if (rc < 0) {
+            ALOGE("Wake sensor poll failed: %m");
+            return;
+        }
+        if (fds[0].revents) {
+            eventfd_t value;
+            TEMP_FAILURE_RETRY(read(mWakeFd.get(), &value, sizeof(value)));
+        }
+        if (!input || input != mInput || !fds[1].revents) continue;
+        if (fds[1].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+            mInput.reset();
+            continue;
+        }
 
-OneShotSensor::OneShotSensor(int32_t sensorHandle, ISensorsEventCallback* callback)
-    : Sensor(sensorHandle, callback) {
-    mSensorInfo.minDelay = -1;
-    mSensorInfo.maxDelay = 0;
-    mSensorInfo.flags |= SensorFlagBits::ONE_SHOT_MODE;
-}
-
-UdfpsSensor::UdfpsSensor(int32_t sensorHandle, ISensorsEventCallback* callback)
-    : OneShotSensor(sensorHandle, callback) {
-    mSensorInfo.name = "UDFPS Sensor";
-    mSensorInfo.type =
-            static_cast<SensorType>(static_cast<int32_t>(SensorType::DEVICE_PRIVATE_BASE) + 1);
-    mSensorInfo.typeAsString = "org.lineageos.sensor.udfps";
-    mSensorInfo.maxRange = 2048.0f;
-    mSensorInfo.resolution = 1.0f;
-    mSensorInfo.power = 0;
-    mSensorInfo.flags |= SensorFlagBits::WAKE_UP;
-
-    // Fixed fingerprint icon center for this panel (config_udfps_sensor_props).
-    mScreenX = 540;
-    mScreenY = 2034;
-
-    mPollFd = -1;
-    mWaitPipeFd[0] = -1;
-    mWaitPipeFd[1] = -1;
-
-    int rc = pipe(mWaitPipeFd);
-    if (rc < 0) {
-        mWaitPipeFd[0] = -1;
-        mWaitPipeFd[1] = -1;
-        ALOGE("failed to open wait pipe: %d", rc);
-    }
-
-    mPollFd = open("/sys/kernel/oppo_display/fp_state", O_RDONLY);
-    if (mPollFd < 0) {
-        ALOGE("failed to open fp_state: %d", errno);
-    }
-
-    if (mWaitPipeFd[0] < 0 || mWaitPipeFd[1] < 0 || mPollFd < 0) {
-        mStopThread = true;
-        return;
-    }
-
-    mPolls[0] = {
-            .fd = mWaitPipeFd[0],
-            .events = POLLIN,
-    };
-
-    mPolls[1] = {
-            .fd = mPollFd,
-            .events = POLLERR | POLLPRI,
-    };
-}
-
-UdfpsSensor::~UdfpsSensor() {
-    interruptPoll();
-}
-
-void UdfpsSensor::activate(bool enable) {
-    std::lock_guard<std::mutex> lock(mRunMutex);
-
-    if (mIsEnabled != enable) {
-        mIsEnabled = enable;
-
-        interruptPoll();
-        mWaitCV.notify_all();
-    }
-}
-
-void UdfpsSensor::setOperationMode(OperationMode mode) {
-    Sensor::setOperationMode(mode);
-    interruptPoll();
-}
-
-void UdfpsSensor::run() {
-    std::unique_lock<std::mutex> runLock(mRunMutex);
-
-    while (!mStopThread) {
-        if (!mIsEnabled || mMode == OperationMode::DATA_INJECTION) {
-            mWaitCV.wait(runLock, [&] {
-                return ((mIsEnabled && mMode == OperationMode::NORMAL) || mStopThread);
-            });
-        } else {
-            // Cannot hold lock while polling.
-            runLock.unlock();
-            int rc = poll(mPolls, 2, -1);
-            runLock.lock();
-
-            if (rc < 0) {
-                ALOGE("failed to poll: %d", rc);
-                mStopThread = true;
-                continue;
+        input_event events[32];
+        ssize_t bytes = TEMP_FAILURE_RETRY(read(input->get(), events, sizeof(events)));
+        if (bytes < 0 && errno == EAGAIN) continue;
+        if (bytes <= 0 || bytes % sizeof(input_event) != 0) {
+            mInput.reset();
+            continue;
+        }
+        for (size_t i = 0; i < static_cast<size_t>(bytes) / sizeof(input_event); ++i) {
+            const auto& ev = events[i];
+            if (ev.type == EV_SYN && ev.code == SYN_DROPPED) {
+                mInput.reset();
+                break;
             }
+            if (ev.type != EV_MSC || ev.code != MSC_GESTURE ||
+                ev.value != static_cast<int>(mGesture)) continue;
 
-            if (mPolls[1].revents == mPolls[1].events && readFpState(mPollFd)) {
-                mIsEnabled = false;
-                mCallback->postEvents(readEvents(), isWakeUpSensor());
-            } else if (mPolls[0].revents == mPolls[0].events) {
-                char buf;
-                read(mWaitPipeFd[0], &buf, sizeof(buf));
+            Event event{};
+            event.timestamp = op46b1::timestampNs(ev);
+            event.sensorHandle = mSensorInfo.sensorHandle;
+            event.sensorType = mSensorInfo.type;
+            if (mGesture == Gesture::FingerprintDown) {
+                // Screen-off firmware reports a gesture, not touch coordinates.
+                // Use the center from config_udfps_sensor_props.
+                event.u.data[0] = 540;
+                event.u.data[1] = 2034;
             }
+            mEnabled = false;
+            updateInputLocked();
+            lock.unlock();
+            mCallback->postEvents({event}, true);
+            lock.lock();
+            break;
         }
     }
 }
 
-std::vector<Event> UdfpsSensor::readEvents() {
-    std::vector<Event> events;
-    Event event;
-    event.sensorHandle = mSensorInfo.sensorHandle;
-    event.sensorType = mSensorInfo.type;
-    event.timestamp = ::android::elapsedRealtimeNano();
-    event.u.data[0] = mScreenX;
-    event.u.data[1] = mScreenY;
-    events.push_back(event);
-    return events;
-}
-
-void UdfpsSensor::interruptPoll() {
-    if (mWaitPipeFd[1] < 0) return;
-
-    char c = '1';
-    write(mWaitPipeFd[1], &c, sizeof(c));
-}
-
-SysfsPollingOneShotSensor::SysfsPollingOneShotSensor(
-        int32_t sensorHandle, ISensorsEventCallback* callback, const std::string& pollPath,
-        const std::string& enablePath, const std::string& name, const std::string& typeAsString,
-        SensorType type)
-    : OneShotSensor(sensorHandle, callback), mEnablePath(enablePath) {
-    mSensorInfo.name = name;
-    mSensorInfo.type = type;
-    mSensorInfo.typeAsString = typeAsString;
-    mSensorInfo.maxRange = 2048.0f;
-    mSensorInfo.resolution = 1.0f;
-    mSensorInfo.power = 0;
-    mSensorInfo.flags |= SensorFlagBits::WAKE_UP;
-
-    int rc;
-
-    rc = pipe(mWaitPipeFd);
-    if (rc < 0) {
-        mWaitPipeFd[0] = -1;
-        mWaitPipeFd[1] = -1;
-        ALOGE("failed to open wait pipe: %d", rc);
-    }
-
-    mPollFd = open(pollPath.c_str(), O_RDONLY);
-    if (mPollFd < 0) {
-        ALOGE("failed to open poll fd: %d", mPollFd);
-    }
-
-    if (mWaitPipeFd[0] < 0 || mWaitPipeFd[1] < 0 || mPollFd < 0) {
-        mStopThread = true;
-        return;
-    }
-
-    mPolls[0] = {
-            .fd = mWaitPipeFd[0],
-            .events = POLLIN,
-    };
-
-    mPolls[1] = {
-            .fd = mPollFd,
-            .events = POLLERR | POLLPRI,
-    };
-}
-
-SysfsPollingOneShotSensor::~SysfsPollingOneShotSensor() {
-    interruptPoll();
-}
-
-void SysfsPollingOneShotSensor::writeEnable(bool enable) {
-    std::call_once(mEnableOpenOnce, [&] { mEnableStream.open(mEnablePath); });
-
-    if (mEnableStream) {
-        mEnableStream << (enable ? '1' : '0') << std::flush;
-    } else {
-        ALOGE("Failed to write enable to %s", mEnablePath.c_str());
-    }
-}
-
-void SysfsPollingOneShotSensor::activate(bool enable, bool notify, bool lock) {
-    std::unique_lock<std::mutex> runLock(mRunMutex, std::defer_lock);
-
-    if (lock) {
-        runLock.lock();
-    }
-
-    if (mIsEnabled != enable) {
-        writeEnable(enable);
-
-        mIsEnabled = enable;
-
-        if (notify) {
-            interruptPoll();
-            mWaitCV.notify_all();
-        }
-    }
-
-    if (lock) {
-        runLock.unlock();
-    }
-}
-
-void SysfsPollingOneShotSensor::activate(bool enable) {
-    activate(enable, true, true);
-}
-
-void SysfsPollingOneShotSensor::setOperationMode(OperationMode mode) {
-    Sensor::setOperationMode(mode);
-    interruptPoll();
-}
-
-void SysfsPollingOneShotSensor::run() {
-    std::unique_lock<std::mutex> runLock(mRunMutex);
-
-    while (!mStopThread) {
-        if (!mIsEnabled || mMode == OperationMode::DATA_INJECTION) {
-            mWaitCV.wait(runLock, [&] {
-                return ((mIsEnabled && mMode == OperationMode::NORMAL) || mStopThread);
-            });
-        } else {
-            // Cannot hold lock while polling.
-            runLock.unlock();
-            int rc = poll(mPolls, 2, -1);
-            runLock.lock();
-
-            if (rc < 0) {
-                ALOGE("failed to poll: %d", rc);
-                mStopThread = true;
-                continue;
-            }
-
-            if (mPolls[1].revents == mPolls[1].events && readFd(mPollFd)) {
-                activate(false, false, false);
-                mCallback->postEvents(readEvents(), isWakeUpSensor());
-            } else if (mPolls[0].revents == mPolls[0].events) {
-                char buf;
-                read(mWaitPipeFd[0], &buf, sizeof(buf));
-            }
-        }
-    }
-}
-
-std::vector<Event> SysfsPollingOneShotSensor::readEvents() {
-    std::vector<Event> events;
-    Event event;
-    event.sensorHandle = mSensorInfo.sensorHandle;
-    event.sensorType = mSensorInfo.type;
-    event.timestamp = ::android::elapsedRealtimeNano();
-    fillEventData(event);
-    events.push_back(event);
-    return events;
-}
-
-void SysfsPollingOneShotSensor::fillEventData(Event& event) {
-    event.u.data[0] = 0;
-    event.u.data[1] = 0;
-}
-
-bool SysfsPollingOneShotSensor::readFd(const int fd) {
-    char buffer[64];
-    int state = 0;
-
-    if (lseek(fd, 0, SEEK_SET) < 0) {
-        ALOGE("failed to seek: %d", errno);
-        return false;
-    }
-
-    int rc = read(fd, &buffer, sizeof(buffer));
-    if (rc < 0) {
-        ALOGE("failed to read state: %d", errno);
-        return false;
-    }
-
-    if (sscanf(buffer, "%d", &state) < 1) {
-        ALOGE("failed to parse state");
-        return false;
-    }
-
-    return state > 0;
-}
-
-void SysfsPollingOneShotSensor::interruptPoll() {
-    if (mWaitPipeFd[1] < 0) return;
-
-    char c = '1';
-    write(mWaitPipeFd[1], &c, sizeof(c));
-}
-
-}  // namespace implementation
-}  // namespace subhal
-}  // namespace V2_1
-}  // namespace sensors
-}  // namespace hardware
-}  // namespace android
+}  // namespace android::hardware::sensors::V2_1::subhal::implementation

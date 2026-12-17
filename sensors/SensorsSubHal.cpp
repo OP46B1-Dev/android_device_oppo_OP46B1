@@ -18,7 +18,7 @@
 #include "SensorsSubHal.h"
 
 #include <utils/Log.h>
-#include <utils/SystemClock.h>
+#include <sstream>
 
 using ::android::hardware::sensors::V2_1::implementation::ISensorsSubHal;
 using ::android::hardware::sensors::V2_1::subhal::implementation::SensorsSubHal;
@@ -33,9 +33,9 @@ namespace implementation {
 using ::android::hardware::Void;
 using ::android::hardware::sensors::V2_0::implementation::ScopedWakelock;
 
-SensorsSubHal::SensorsSubHal() : mCallback(nullptr), mNextHandle(1) {
-    AddSensor<UdfpsSensor>();
-    AddSensor<DoubleTapSensor>();
+SensorsSubHal::SensorsSubHal() {
+    mSensors.emplace(1, std::make_shared<Sensor>(1, Gesture::FingerprintDown, this));
+    mSensors.emplace(2, std::make_shared<Sensor>(2, Gesture::DoubleTap, this));
 }
 
 Return<void> SensorsSubHal::getSensorsList_2_1(ISensors::getSensorsList_2_1_cb _hidl_cb) {

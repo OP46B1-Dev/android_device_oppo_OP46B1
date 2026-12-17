@@ -69,22 +69,10 @@ class SensorsSubHal : public ISensorsSubHal, public ISensorsEventCallback {
 
     void postEvents(const std::vector<Event>& events, bool wakeup) override;
 
-  protected:
-    template <class SensorType>
-    void AddSensor() {
-        std::shared_ptr<SensorType> sensor =
-                std::make_shared<SensorType>(mNextHandle++ /* sensorHandle */, this /* callback */);
-        mSensors[sensor->getSensorInfo().sensorHandle] = sensor;
-    }
-
-    std::map<int32_t, std::shared_ptr<Sensor>> mSensors;
-
-    sp<IHalProxyCallback> mCallback;
-
   private:
+    sp<IHalProxyCallback> mCallback;
+    std::map<int32_t, std::shared_ptr<Sensor>> mSensors;
     OperationMode mCurrentOperationMode = OperationMode::NORMAL;
-
-    int32_t mNextHandle;
 };
 
 }  // namespace implementation
