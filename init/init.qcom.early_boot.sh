@@ -29,9 +29,6 @@
 
 export PATH=/vendor/bin
 
-# The built-in 1080p panel uses the density from BoardConfig.mk.
-setprop vendor.display.lcd_density 480
-
 # Disable vblank interrupts immediately after the last reference.
 if [ -w /sys/module/drm/parameters/vblankoffdelay ]; then
     echo -1 > /sys/module/drm/parameters/vblankoffdelay
