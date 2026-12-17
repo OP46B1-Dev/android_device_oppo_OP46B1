@@ -3,10 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 //
-// Screen-off UDFPS trigger and double-tap-to-wake sub-HAL. Polls the
-// touchpanel-reported fp_state / double_tap_state nodes and emits one-shot
-// org.lineageos.sensor.udfps / org.lineageos.sensor.double_tap events so the
-// framework can wake on UDFPS touches and double taps while the panel is off.
+// One-shot wake gestures from the S3706 touchpanel_ps evdev device.
 
 cc_library_shared {
     name: "sensors.oplus",
@@ -15,6 +12,7 @@ cc_library_shared {
         "Sensor.cpp",
         "SensorsSubHal.cpp",
     ],
+    header_libs: ["libbase_headers"],
     shared_libs: [
         "android.hardware.sensors@1.0",
         "android.hardware.sensors@2.0",
