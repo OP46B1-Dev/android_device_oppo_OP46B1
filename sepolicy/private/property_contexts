@@ -1,1 +1,5 @@
 ro.adb.secure.recovery    u:object_r:recovery_prop:s0 exact bool
+
+# Legacy audio HAL configuration
+audio_hal.in_period_size    u:object_r:audio_config_prop:s0 exact int
+ro.audio.subtype            u:object_r:audio_config_prop:s0 exact string
