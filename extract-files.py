@@ -104,6 +104,10 @@ blob_fixups: blob_fixups_user_type = {
         .binary_regex_replace(rb'\x69\x88\x8a\x52', b'\xe9\x89\x8a\x52'),
     'vendor/lib64/hw/camera.qcom.so': blob_fixup()
         .add_needed('liboplus_camera_shim.so')
+        .clear_symbol_version('ioctl')
+        .clear_symbol_version('close')
+        .binary_regex_replace(b'\x00ioctl\x00pipe\x00', b'\x00camio\x00pipe\x00')
+        .binary_regex_replace(b'\x00close\x00dlclose\x00', b'\x00camcl\x00dlclose\x00')
         .sig_replace(
             'E0 5F 00 F9 E8 5F 40 F9 48 0C 00 B4', # cbz x8, 0x2be638
             'E0 5F 00 F9 E8 5F 40 F9 28 36 00 B4'  # cbz x8, 0x2beb74
