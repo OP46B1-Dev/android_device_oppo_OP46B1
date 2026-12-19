@@ -13,7 +13,7 @@
 
 namespace op46b1 {
 
-enum class Power { Unknown = -1, Off, Doze, On, DozeSuspend, OnUnknown };
+enum class Power { Unknown, Off, Doze, On };
 
 class TouchPanel {
   public:
@@ -51,7 +51,7 @@ class TouchPanel {
     android::base::unique_fd mWakeFd;
     Input mInput;
     bool mRunning = false;
-    bool mEarlyPower = false;
+    bool mDisplayReady = false;
     bool mOffline = false;
     bool mRefresh = false;
     std::optional<std::chrono::steady_clock::time_point> mRetryAt;
