@@ -2,6 +2,7 @@
 type vendor_persist_camera_file, file_type;
 
 # Display
+type vendor_sysfs_color_mode, sysfs_type, fs_type;
 type vendor_sysfs_panel_blank, sysfs_type, fs_type;
 
 # Fingerprint

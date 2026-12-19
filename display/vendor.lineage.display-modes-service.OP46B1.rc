@@ -1,0 +1,7 @@
+on init
+    chown system system /sys/devices/platform/soc/soc:qcom,dsi-display-primary/color_mode
+
+service vendor.display-modes-hal /vendor/bin/hw/vendor.lineage.display-modes-service.OP46B1
+    class late_start
+    user system
+    group system
