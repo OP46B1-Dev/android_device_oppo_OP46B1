@@ -1,7 +1,7 @@
-//
-// Copyright (C) 2026 The LineageOS Project
-// SPDX-License-Identifier: Apache-2.0
-//
+#
+# Copyright (C) 2026 The LineageOS Project
+# SPDX-License-Identifier: Apache-2.0
+#
 
 service vendor.touch-hal /vendor/bin/hw/vendor.lineage.touch-service.OP46B1
     class hal

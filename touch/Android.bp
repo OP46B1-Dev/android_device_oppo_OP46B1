@@ -1,6 +1,3 @@
-// Touch HAL - HighTouchPollingRate and TouchscreenGesture services for
-// OP46B1, backed by the Synaptics S3706 touchpanel proc interface.
-//
 // SPDX-License-Identifier: Apache-2.0
 
 cc_binary {
@@ -10,14 +7,11 @@ cc_binary {
     vendor: true,
     relative_install_path: "hw",
     srcs: [
-        "HighTouchPollingRate.cpp",
-        "TouchscreenGesture.cpp",
         "service.cpp",
     ],
     shared_libs: [
         "libbase",
         "libbinder_ndk",
-        "liblog",
         "vendor.lineage.touch-V1-ndk",
     ],
 }
