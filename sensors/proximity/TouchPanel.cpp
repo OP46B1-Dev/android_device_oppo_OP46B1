@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "TouchPanel.h"
 
+#include "../TouchInput.h"
+
 #include <fcntl.h>
 #include <linux/input.h>
 #include <log/log.h>
 #include <poll.h>
 #include <sys/eventfd.h>
-#include <sys/ioctl.h>
 #include <time.h>
 #include <unistd.h>
 
 #include <cerrno>
-#include <string>
+#include <algorithm>
+#include <string_view>
 #include <utility>
 
 namespace op46b1 {
@@ -19,44 +21,28 @@ namespace {
 
 using android::base::unique_fd;
 
-constexpr char kPower[] = "/sys/kernel/oppo_display/proximity_power";
-constexpr char kLegacyPower[] = "/sys/kernel/oppo_display/power_status";
+constexpr char kDisplay[] = "/sys/devices/platform/soc/soc:qcom,dsi-display-primary/panel_blank";
 constexpr char kEnable[] = "/proc/touchpanel/fd_enable";
-constexpr char kEventName[] = "/proc/touchpanel/event_num";
 constexpr int kRetryMs = 1000;
+
+unique_fd openDisplay() {
+    return unique_fd(TEMP_FAILURE_RETRY(open(kDisplay, O_RDONLY | O_NONBLOCK | O_CLOEXEC)));
+}
 
 Power readPower(int fd) {
     char buf[16];
     ssize_t n = TEMP_FAILURE_RETRY(pread(fd, buf, sizeof(buf), 0));
-    if (n < 1 || (n != 1 && (n != 2 || buf[1] != '\n')) ||
-        buf[0] < '0' || buf[0] > '4') {
-        return Power::Unknown;
-    }
-    return static_cast<Power>(buf[0] - '0');
+    if (n <= 0) return Power::Unknown;
+    std::string_view state(buf, n);
+    if (state == "on\n") return Power::On;
+    if (state == "doze\n") return Power::Doze;
+    if (state == "off\n") return Power::Off;
+    return Power::Unknown;
 }
 
 bool writeEnable(bool enabled) {
     unique_fd fd(TEMP_FAILURE_RETRY(open(kEnable, O_WRONLY | O_CLOEXEC)));
     return fd.get() >= 0 && TEMP_FAILURE_RETRY(write(fd.get(), enabled ? "1" : "0", 1)) == 1;
-}
-
-unique_fd openInput() {
-    unique_fd nameFd(TEMP_FAILURE_RETRY(open(kEventName, O_RDONLY | O_CLOEXEC)));
-    char buf[32];
-    if (nameFd.get() < 0) return {};
-    ssize_t n = TEMP_FAILURE_RETRY(read(nameFd.get(), buf, sizeof(buf)));
-    if (n <= 0 || n == sizeof(buf)) return {};
-    std::string name(buf, n);
-    if (name.back() == '\n') name.pop_back();
-    if (name.size() <= 5 || name.compare(0, 5, "event") != 0 ||
-        name.find_first_not_of("0123456789", 5) != std::string::npos) {
-        return {};
-    }
-    std::string path = "/dev/input/" + name;
-    unique_fd fd(TEMP_FAILURE_RETRY(open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK)));
-    int clock = CLOCK_BOOTTIME;
-    if (fd.get() < 0 || TEMP_FAILURE_RETRY(ioctl(fd.get(), EVIOCSCLOCKID, &clock)) < 0) return {};
-    return fd;
 }
 
 }  // namespace
@@ -74,10 +60,8 @@ bool TouchPanel::start() {
     if (mRunning) return true;
     mWakeFd.reset(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK));
     if (mWakeFd.get() < 0) return false;
-    // Keep synchronous reads and poll on the same node, including on older kernels.
-    unique_fd early(TEMP_FAILURE_RETRY(open(kPower, O_RDONLY | O_CLOEXEC)));
-    mEarlyPower = early.get() >= 0;
-    if (!mEarlyPower) ALOGW("Using late panel power_status notifications");
+    mDisplayReady = false;
+    mRefresh = false;
     // A restarted sensors process may have left face detection armed.
     mOffline = !writeEnable(false);
     mRetryAt.reset();
@@ -117,6 +101,7 @@ void TouchPanel::stop() {
         std::lock_guard lock(mMutex);
         if (!mRunning) return;
         mRunning = false;
+        mDisplayReady = false;
         mInput.reset();
         if (!writeEnable(false)) ALOGW("Could not disarm TP face detection at shutdown");
         wakeLocked();
@@ -127,18 +112,18 @@ void TouchPanel::stop() {
 
 Power TouchPanel::power() const {
     std::lock_guard lock(mMutex);
-    // A separate open avoids acknowledging a notification on the poll fd.
-    const char* path = mEarlyPower ? kPower : kLegacyPower;
-    unique_fd fd(TEMP_FAILURE_RETRY(open(path, O_RDONLY | O_CLOEXEC)));
-    Power panel = fd.get() < 0 ? Power::Unknown : readPower(fd.get());
+    if (!mDisplayReady) return Power::Unknown;
+    // Reading sysfs acknowledges changes on this open file description. Keep the
+    // worker's poll subscription independent from synchronous HAL queries.
+    auto snapshot = openDisplay();
+    Power panel = readPower(snapshot.get());
     if (mOffline && (panel == Power::On || panel == Power::Off)) return Power::Unknown;
     return panel;
 }
 
 std::chrono::milliseconds TouchPanel::wakeGrace() const {
-    // SystemUI can subscribe ~30 ms before DSI ON. Legacy kernels only
-    // notify after the panel's additional ~90 ms ON command sequence.
-    return std::chrono::milliseconds(mEarlyPower ? 50 : 150);
+    // A wake subscription can precede the first display power notification.
+    return std::chrono::milliseconds(50);
 }
 
 bool TouchPanel::setEnabled(bool enabled) {
@@ -184,63 +169,66 @@ bool TouchPanel::readInput(const Input& input) {
             std::lock_guard lock(mMutex);
             if (mInput != input) return true;
         }
-        int64_t timestamp = static_cast<int64_t>(event.input_event_sec) * 1000000000LL +
-                            event.input_event_usec * 1000LL;
-        mOnEvent((event.value & 0xf) != 0, timestamp);
+        mOnEvent((event.value & 0xf) != 0, timestampNs(event));
     }
     return true;
 }
 
 void TouchPanel::monitor() {
-    unique_fd power;
-    bool wasOffline = false;
-    bool powerChanged = true;
-    while (true) {
-        if (power.get() < 0) {
-            power.reset(TEMP_FAILURE_RETRY(open(mEarlyPower ? kPower : kLegacyPower,
-                                                O_RDONLY | O_CLOEXEC)));
-            powerChanged = true;
-        }
+    using Clock = std::chrono::steady_clock;
+    using std::chrono::milliseconds;
 
+    unique_fd display;
+    auto reconnect = Clock::now();
+    bool notify = true;
+    bool wasOffline = false;
+    while (true) {
         Input input;
         bool offline;
-        bool refresh;
         int timeout = -1;
         {
             std::lock_guard lock(mMutex);
             if (!mRunning) return;
-            input = mInput;
-            offline = mOffline;
-            refresh = std::exchange(mRefresh, false);
-            if (mRetryAt) {
-                auto delay = *mRetryAt - std::chrono::steady_clock::now();
-                if (delay <= decltype(delay)::zero()) {
-                    refresh = true;
-                    mRetryAt.reset();
+            auto now = Clock::now();
+            if (!mDisplayReady && now >= reconnect) {
+                display = openDisplay();
+                mDisplayReady = readPower(display.get()) != Power::Unknown;
+                if (mDisplayReady) {
+                    notify = true;
                 } else {
-                    timeout = std::chrono::ceil<std::chrono::milliseconds>(delay).count();
+                    display.reset();
+                    reconnect = now + milliseconds(kRetryMs);
                 }
             }
+
+            input = mInput;
+            offline = mOffline;
+            if (std::exchange(mRefresh, false)) notify = true;
+            if (mRetryAt && now >= *mRetryAt) {
+                notify = true;
+                mRetryAt.reset();
+            }
+            auto deadline = mRetryAt.value_or(Clock::time_point::max());
+            if (!mDisplayReady) deadline = std::min(deadline, reconnect);
+            if (offline) deadline = std::min(deadline, now + milliseconds(kRetryMs));
+            if (deadline != Clock::time_point::max()) {
+                timeout = std::chrono::ceil<milliseconds>(deadline - now).count();
+            }
         }
-        if (powerChanged) {
-            // Drain every notification, including a rapid ON/OFF pair whose
-            // final value matches the last one observed by this thread.
-            if (power.get() >= 0 && readPower(power.get()) == Power::Unknown) power.reset();
-            refresh = true;
-            powerChanged = false;
-        }
-        if (refresh || offline != wasOffline) {
+        if (notify || offline != wasOffline) {
+            notify = false;
             wasOffline = offline;
             mOnScreen();
+            // Routing may have replaced the input queue or scheduled a deadline.
+            continue;
         }
 
-        pollfd fds[] = {{mWakeFd.get(), POLLIN, 0}, {power.get(), POLLPRI, 0},
+        pollfd fds[] = {{mWakeFd.get(), POLLIN, 0}, {display.get(), POLLPRI, 0},
                         {input ? input->get() : -1, POLLIN, 0}};
-        if (timeout < 0 && (offline || power.get() < 0)) timeout = kRetryMs;
         int rc = TEMP_FAILURE_RETRY(poll(fds, 3, timeout));
         if (rc < 0) {
             ALOGE("TP monitor poll failed: %m");
-            std::this_thread::sleep_for(std::chrono::milliseconds(kRetryMs));
+            std::this_thread::sleep_for(milliseconds(kRetryMs));
             continue;
         }
         if (rc == 0 && offline) {
@@ -254,9 +242,17 @@ void TouchPanel::monitor() {
             TEMP_FAILURE_RETRY(read(mWakeFd.get(), &value, sizeof(value)));
         }
         if (fds[1].revents) {
-            // kernfs returns POLLERR together with POLLPRI on notification.
-            powerChanged = true;
-            if (fds[1].revents & (POLLHUP | POLLNVAL)) power.reset();
+            // Acknowledge only this subscriber. Re-evaluate the live state in
+            // route(), even if a burst of changes ended where it started.
+            // sysfs_notify reports POLLERR together with POLLPRI.
+            if (!(fds[1].revents & POLLPRI) ||
+                readPower(display.get()) == Power::Unknown) {
+                display.reset();
+                std::lock_guard lock(mMutex);
+                mDisplayReady = false;
+                reconnect = Clock::now() + milliseconds(kRetryMs);
+            }
+            notify = true;
             continue;
         }
         if (!input || !fds[2].revents) continue;

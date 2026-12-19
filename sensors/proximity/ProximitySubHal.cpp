@@ -318,7 +318,7 @@ class ProximitySubHal final : public ISensorsSubHal {
         Timing timing = mRawTiming;
         if (logicalIr) {
             // Stock uses 20 Hz when OFF and 5 Hz in doze for ordinary clients.
-            bool dozing = panel == Power::Doze || panel == Power::DozeSuspend;
+            bool dozing = panel == Power::Doze;
             int64_t period = dozing ? kDozePeriodNs : kDefaultPeriodNs;
             if (mLogicalTiming.period > 0) period = std::min(period, mLogicalTiming.period);
             timing = {mWantRaw ? std::min(period, timing.period) : period, 0};

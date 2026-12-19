@@ -1,6 +1,9 @@
 # Camera
 type vendor_persist_camera_file, file_type;
 
+# Display
+type vendor_sysfs_panel_blank, sysfs_type, fs_type;
+
 # Fingerprint
 type vendor_proc_fingerprint, fs_type, proc_type;
 
