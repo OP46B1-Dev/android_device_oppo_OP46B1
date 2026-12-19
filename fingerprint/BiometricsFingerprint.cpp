@@ -13,298 +13,274 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#define LOG_TAG "android.hardware.biometrics.fingerprint@2.3-service.OP46B1"
-#define LOG_VERBOSE "android.hardware.biometrics.fingerprint@2.3-service.OP46B1"
+#define LOG_TAG "FingerprintAdapter.OP46B1"
 
-#include <hardware/hardware.h>
-#include <hardware/fingerprint.h>
 #include "BiometricsFingerprint.h"
 
-#include <inttypes.h>
-#include <unistd.h>
-#include <fstream>
+#include <android-base/file.h>
+#include <android/hardware/biometrics/fingerprint/2.2/IBiometricsFingerprintClientCallback.h>
+#include <log/log.h>
 
-#define FINGERPRINT_ACQUIRED_VENDOR 6
+#include <cerrno>
+#include <cstring>
+#include <mutex>
 
-#define FP_PRESS_PATH "/sys/kernel/oppo_display/notify_fppress"
-#define DIMLAYER_PATH "/sys/kernel/oppo_display/dimlayer_hbm"
-#define AOD_MODE_PATH "/sys/kernel/oppo_display/aod_light_mode_set"
-#define NOTIFY_BLANK_PATH "/sys/kernel/oppo_display/notify_panel_blank"
-#define POWER_STATUS "/sys/kernel/oppo_display/power_status"
-#define DC_DIM_PATH "/sys/kernel/oppo_display/dimlayer_bl_en"
+namespace android::hardware::biometrics::fingerprint::V2_3::implementation {
+namespace {
 
-namespace android {
-namespace hardware {
-namespace biometrics {
-namespace fingerprint {
-namespace V2_3 {
-namespace implementation {
+constexpr char kFpEnable[] = "/proc/touchpanel/fp_enable";
+constexpr char kFingerprintHbm[] =
+        "/sys/devices/platform/soc/soc:qcom,dsi-display-primary/fingerprint_hbm";
 
-bool volatile dcDimState;
-bool volatile mFodCircleVisible;
-std::string lastStorePath;
-uint32_t lastGid;
+enum class Operation { Idle, Authenticate, Enroll, Enumerate };
 
-BiometricsFingerprint::BiometricsFingerprint() {
-    mOplusBiometricsFingerprint = vendor::oplus::hardware::biometrics::fingerprint::V2_1::IBiometricsFingerprint::getService();
-    mFodCircleVisible = false;
+bool isCapture(Operation op) {
+    return op == Operation::Authenticate || op == Operation::Enroll;
 }
 
-
-/*
- * Write value to path and close file.
- */
-template <typename T>
-static void set(const std::string& path, const T& value) {
-    std::ofstream file(path);
-    file << value;
+bool writeSwitch(const char* path, bool enabled) {
+    if (::android::base::WriteStringToFile(enabled ? "1" : "0", path)) return true;
+    ALOGE("Cannot set %s to %d: %s", path, enabled, strerror(errno));
+    return false;
 }
 
-template <typename T>
-static T get(const std::string& path, const T& def) {
-    std::ifstream file(path);
-    T result;
-
-    file >> result;
-    return file.fail() ? def : result;
+void disableCapture() {
+    writeSwitch(kFingerprintHbm, false);
+    writeSwitch(kFpEnable, false);
 }
 
+// OPlus uses the same errno values as the standard 2.1 interface.
+RequestStatus statusOf(Return<oplus::RequestStatus> result) {
+    if (!result.isOk()) return RequestStatus::SYS_EIO;
+    const oplus::RequestStatus status = result;
+    for (auto known : hidl_enum_range<RequestStatus>()) {
+        if (static_cast<oplus::RequestStatus>(known) == status) return known;
+    }
+    return RequestStatus::SYS_UNKNOWN;
+}
 
-class OplusClientCallback : public vendor::oplus::hardware::biometrics::fingerprint::V2_1::IBiometricsFingerprintClientCallback {
+}  // namespace
+
+// The vendor service keeps this callback across operations. Never hold the
+// state lock across a Binder call, including calls that can complete inline.
+class OplusCallback final : public oplus::IBiometricsFingerprintClientCallback,
+                            public hidl_death_recipient {
 public:
-    OplusClientCallback(sp<android::hardware::biometrics::fingerprint::V2_1::IBiometricsFingerprintClientCallback> clientCallback) : mClientCallback(clientCallback) {}
-    Return<void> onEnrollResult(uint64_t deviceId, uint32_t fingerId,
-        uint32_t groupId, uint32_t remaining) {
-        return mClientCallback->onEnrollResult(deviceId, fingerId, groupId, remaining);
-    }
+    explicit OplusCallback(const sp<V2_1::IBiometricsFingerprintClientCallback>& client)
+        : mClient(client),
+          mClient22(V2_2::IBiometricsFingerprintClientCallback::castFrom(client)
+                            .withDefault(nullptr)) {}
 
-    Return<void> onAcquired(uint64_t deviceId, vendor::oplus::hardware::biometrics::fingerprint::V2_1::FingerprintAcquiredInfo acquiredInfo,
-        int32_t vendorCode) {
-        return mClientCallback->onAcquired(deviceId, OplusToAOSPFingerprintAcquiredInfo(acquiredInfo), vendorCode);
-    }
-
-    Return<void> onAuthenticated(uint64_t deviceId, uint32_t fingerId, uint32_t groupId,
-        const hidl_vec<uint8_t>& token) {
-        if (token.size() > 0) {
-            if (mFodCircleVisible) {
-                set(DC_DIM_PATH, dcDimState);
+    template <typename Request>
+    RequestStatus start(Operation op, Request request) {
+        {
+            std::lock_guard lock(mLock);
+            if (mOperation != Operation::Idle) return RequestStatus::SYS_EBUSY;
+            if (isCapture(op)) {
+                if (!writeSwitch(kFpEnable, true)) return RequestStatus::SYS_EIO;
+                // SDE gates pre-illumination on an awake display. Keep this
+                // request armed across non-matches and partial enrollment.
+                if (!writeSwitch(kFingerprintHbm, true)) {
+                    disableCapture();
+                    return RequestStatus::SYS_EIO;
+                }
             }
-
-            set(DIMLAYER_PATH, 0);
-            set(FP_PRESS_PATH, 0);
-            mFodCircleVisible = false;
+            mOperation = op;
         }
-
-        ALOGE("onAuthenticated %lu %u %u, isAuthSucceed %d", deviceId, fingerId, groupId, token.size() > 0);
-        
-        return mClientCallback->onAuthenticated(deviceId, fingerId, groupId, token);
+        const auto status = statusOf(request());
+        if (status != RequestStatus::SYS_OK) finish(op);
+        return status;
     }
 
-    Return<void> onError(uint64_t deviceId, vendor::oplus::hardware::biometrics::fingerprint::V2_1::FingerprintError error, int32_t vendorCode) {
-        return mClientCallback->onError(deviceId, OplusToAOSPFingerprintError(error), vendorCode);
+    void reset() {
+        std::lock_guard lock(mLock);
+        if (isCapture(mOperation)) disableCapture();
+        mOperation = Operation::Idle;
     }
 
-    Return<void> onRemoved(uint64_t deviceId, uint32_t fingerId, uint32_t groupId,
-        uint32_t remaining) {
-        ALOGE("onRemoved %lu %u", deviceId, fingerId);
-        mClientCallback->onRemoved(deviceId, fingerId, groupId, remaining);
-        return Void();
+    void serviceDied(uint64_t, const wp<::android::hidl::base::V1_0::IBase>&) override {
+        reset();
     }
 
-    Return<void> onEnumerate(uint64_t deviceId, uint32_t fingerId, uint32_t groupId,
-        uint32_t remaining) {
-        ALOGE("onEnumerate %lu %u %u %u", deviceId, fingerId, groupId, remaining);
-        return mClientCallback->onEnumerate(deviceId, fingerId, groupId, remaining);
+    Return<void> onEnrollResult(uint64_t id, uint32_t fid, uint32_t gid,
+                                uint32_t remaining) override {
+        if (!accept(Operation::Enroll, remaining == 0)) return Void();
+        return mClient->onEnrollResult(id, fid, gid, remaining);
     }
 
-    Return<void> onTouchUp(uint64_t deviceId) {
-        return Void();
-	}
-    Return<void> onTouchDown(uint64_t deviceId)  {
-        return Void();
-	}
-    Return<void> onSyncTemplates(uint64_t deviceId, const hidl_vec<uint32_t>& fingerId, uint32_t groupId) {
-        ALOGE("onSyncTemplates %lu %zu %u", deviceId, fingerId.size(), groupId);
+    Return<void> onAuthenticated(uint64_t id, uint32_t fid, uint32_t gid,
+                                 const hidl_vec<uint8_t>& token) override {
+        if (!accept(Operation::Authenticate, fid != 0)) return Void();
+        return mClient->onAuthenticated(id, fid, gid, token);
+    }
 
-        size_t nFingers = fingerId.size();
-        if(nFingers > 0) {
-            for(auto finger: fingerId) {
-                mClientCallback->onEnumerate(deviceId, finger, groupId, --nFingers);
-            }
-        } else {
-            mClientCallback->onEnumerate(deviceId, 0, groupId, 0);
+    Return<void> onAcquired(uint64_t id, oplus::FingerprintAcquiredInfo info,
+                            int32_t code) override {
+        using Acquired = V2_1::FingerprintAcquiredInfo;
+        Operation op;
+        {
+            std::lock_guard lock(mLock);
+            op = mOperation;
+        }
+        // Goodix can report GOOD again after the terminal result.
+        if (!isCapture(op)) return Void();
+
+        // G2 reports 1003 at authentication start. The OPlus service splits
+        // this into ACQUIRED_VENDOR and code 3.
+        if (op == Operation::Authenticate &&
+            info == oplus::FingerprintAcquiredInfo::ACQUIRED_VENDOR && code == 3) {
+            if (!mClient22) return Void();
+            return mClient22->onAcquired_2_2(id, V2_2::FingerprintAcquiredInfo::START, 0);
+        }
+        const auto value = static_cast<int32_t>(info);
+        if (value >= 0 && value <= static_cast<int32_t>(Acquired::ACQUIRED_VENDOR)) {
+            return mClient->onAcquired(id, static_cast<Acquired>(info), code);
+        }
+        // TOO_SIMILAR and ALREADY_ENROLLED arrive as raw vendor values.
+        return mClient->onAcquired(id, Acquired::ACQUIRED_VENDOR, value >= 1000 ? value - 1000 : value);
+    }
+
+    Return<void> onError(uint64_t id, oplus::FingerprintError error, int32_t code) override {
+        reset();
+        using Error = V2_1::FingerprintError;
+        if (error < oplus::FingerprintError::ERROR_NO_ERROR ||
+            error > oplus::FingerprintError::ERROR_VENDOR) {
+            return mClient->onError(id, Error::ERROR_VENDOR, static_cast<int32_t>(error));
+        }
+        return mClient->onError(id, static_cast<Error>(error), code);
+    }
+
+    Return<void> onRemoved(uint64_t id, uint32_t fid, uint32_t gid,
+                           uint32_t remaining) override {
+        return mClient->onRemoved(id, fid, gid, remaining);
+    }
+
+    Return<void> onEnumerate(uint64_t id, uint32_t fid, uint32_t gid,
+                             uint32_t remaining) override {
+        if (!accept(Operation::Enumerate, remaining == 0)) return Void();
+        return mClient->onEnumerate(id, fid, gid, remaining);
+    }
+
+    Return<void> onSyncTemplates(uint64_t id, const hidl_vec<uint32_t>& fingers,
+                                 uint32_t gid) override {
+        // setActiveGroup also triggers a sync. Only answer explicit enumerations.
+        if (!finish(Operation::Enumerate)) return Void();
+        uint32_t remaining = fingers.size();
+        if (!remaining) return mClient->onEnumerate(id, 0, gid, 0);
+        for (auto fid : fingers) {
+            auto result = mClient->onEnumerate(id, fid, gid, --remaining);
+            if (!result.isOk()) return result;
         }
         return Void();
-}
+    }
 
-    Return<void> onFingerprintCmd(int32_t cmdId, const hidl_vec<int8_t>& result, uint32_t length) { return Void(); }
-    Return<void> onImageInfoAcquired(uint32_t type, uint32_t quality, uint32_t match_score) { return Void(); }
-    Return<void> onMonitorEventTriggered(uint32_t type, const hidl_string& data) { return Void(); }
-    Return<void> onEngineeringInfoUpdated(uint32_t length, const hidl_vec<uint32_t>& keys, const hidl_vec<hidl_string>& values) { return Void(); }
+    // These are touch notifications, not acquisition results. SurfaceFlinger
+    // tags the actual pressed frame through UdfpsExtension.
+    Return<void> onTouchDown(uint64_t) override { return Void(); }
+    Return<void> onTouchUp(uint64_t) override { return Void(); }
+    Return<void> onFingerprintCmd(int32_t, const hidl_vec<int8_t>&, uint32_t) override {
+        return Void();
+    }
+    Return<void> onImageInfoAcquired(uint32_t, uint32_t, uint32_t) override { return Void(); }
+    Return<void> onMonitorEventTriggered(uint32_t, const hidl_string&) override { return Void(); }
+    Return<void> onEngineeringInfoUpdated(uint32_t, const hidl_vec<uint32_t>&,
+                                           const hidl_vec<hidl_string>&) override {
+        return Void();
+    }
 
 private:
-    sp<android::hardware::biometrics::fingerprint::V2_1::IBiometricsFingerprintClientCallback> mClientCallback;
+    bool finish(Operation op) { return accept(op, true); }
 
-    Return<android::hardware::biometrics::fingerprint::V2_1::FingerprintAcquiredInfo> OplusToAOSPFingerprintAcquiredInfo(vendor::oplus::hardware::biometrics::fingerprint::V2_1::FingerprintAcquiredInfo info) {
-        switch(info) {
-            case vendor::oplus::hardware::biometrics::fingerprint::V2_1::FingerprintAcquiredInfo::ACQUIRED_GOOD: return android::hardware::biometrics::fingerprint::V2_1::FingerprintAcquiredInfo::ACQUIRED_GOOD;
-            case vendor::oplus::hardware::biometrics::fingerprint::V2_1::FingerprintAcquiredInfo::ACQUIRED_PARTIAL: return android::hardware::biometrics::fingerprint::V2_1::FingerprintAcquiredInfo::ACQUIRED_PARTIAL;
-            case vendor::oplus::hardware::biometrics::fingerprint::V2_1::FingerprintAcquiredInfo::ACQUIRED_INSUFFICIENT: return android::hardware::biometrics::fingerprint::V2_1::FingerprintAcquiredInfo::ACQUIRED_INSUFFICIENT;
-            case vendor::oplus::hardware::biometrics::fingerprint::V2_1::FingerprintAcquiredInfo::ACQUIRED_IMAGER_DIRTY: return android::hardware::biometrics::fingerprint::V2_1::FingerprintAcquiredInfo::ACQUIRED_IMAGER_DIRTY;
-            case vendor::oplus::hardware::biometrics::fingerprint::V2_1::FingerprintAcquiredInfo::ACQUIRED_TOO_SLOW: return android::hardware::biometrics::fingerprint::V2_1::FingerprintAcquiredInfo::ACQUIRED_TOO_SLOW;
-            case vendor::oplus::hardware::biometrics::fingerprint::V2_1::FingerprintAcquiredInfo::ACQUIRED_TOO_FAST: return android::hardware::biometrics::fingerprint::V2_1::FingerprintAcquiredInfo::ACQUIRED_TOO_FAST;
-            case vendor::oplus::hardware::biometrics::fingerprint::V2_1::FingerprintAcquiredInfo::ACQUIRED_VENDOR: return android::hardware::biometrics::fingerprint::V2_1::FingerprintAcquiredInfo::ACQUIRED_VENDOR;
-            default:
-                return android::hardware::biometrics::fingerprint::V2_1::FingerprintAcquiredInfo::ACQUIRED_GOOD;
+    bool accept(Operation op, bool last) {
+        std::lock_guard lock(mLock);
+        if (mOperation != op) return false;
+        if (last) {
+            if (isCapture(op)) disableCapture();
+            mOperation = Operation::Idle;
         }
+        return true;
     }
 
-    Return<android::hardware::biometrics::fingerprint::V2_1::FingerprintError> OplusToAOSPFingerprintError(vendor::oplus::hardware::biometrics::fingerprint::V2_1::FingerprintError error) {
-        switch(error) {
-            case vendor::oplus::hardware::biometrics::fingerprint::V2_1::FingerprintError::ERROR_NO_ERROR: return android::hardware::biometrics::fingerprint::V2_1::FingerprintError::ERROR_NO_ERROR;
-            case vendor::oplus::hardware::biometrics::fingerprint::V2_1::FingerprintError::ERROR_HW_UNAVAILABLE: return android::hardware::biometrics::fingerprint::V2_1::FingerprintError::ERROR_HW_UNAVAILABLE;
-            case vendor::oplus::hardware::biometrics::fingerprint::V2_1::FingerprintError::ERROR_UNABLE_TO_PROCESS: return android::hardware::biometrics::fingerprint::V2_1::FingerprintError::ERROR_UNABLE_TO_PROCESS;
-            case vendor::oplus::hardware::biometrics::fingerprint::V2_1::FingerprintError::ERROR_TIMEOUT: return android::hardware::biometrics::fingerprint::V2_1::FingerprintError::ERROR_TIMEOUT;
-            case vendor::oplus::hardware::biometrics::fingerprint::V2_1::FingerprintError::ERROR_NO_SPACE: return android::hardware::biometrics::fingerprint::V2_1::FingerprintError::ERROR_NO_SPACE;
-            case vendor::oplus::hardware::biometrics::fingerprint::V2_1::FingerprintError::ERROR_CANCELED: return android::hardware::biometrics::fingerprint::V2_1::FingerprintError::ERROR_CANCELED;
-            case vendor::oplus::hardware::biometrics::fingerprint::V2_1::FingerprintError::ERROR_UNABLE_TO_REMOVE: return android::hardware::biometrics::fingerprint::V2_1::FingerprintError::ERROR_UNABLE_TO_REMOVE;
-            case vendor::oplus::hardware::biometrics::fingerprint::V2_1::FingerprintError::ERROR_LOCKOUT: return android::hardware::biometrics::fingerprint::V2_1::FingerprintError::ERROR_LOCKOUT;
-            case vendor::oplus::hardware::biometrics::fingerprint::V2_1::FingerprintError::ERROR_VENDOR: return android::hardware::biometrics::fingerprint::V2_1::FingerprintError::ERROR_VENDOR;
-            default:
-                return android::hardware::biometrics::fingerprint::V2_1::FingerprintError::ERROR_NO_ERROR;
-        }
-    }
+    const sp<V2_1::IBiometricsFingerprintClientCallback> mClient;
+    const sp<V2_2::IBiometricsFingerprintClientCallback> mClient22;
+    std::mutex mLock;
+    Operation mOperation = Operation::Idle;
 };
+
+BiometricsFingerprint::BiometricsFingerprint(const sp<oplus::IBiometricsFingerprint>& hal)
+    : mHal(hal) {
+    disableCapture();
+}
+
+BiometricsFingerprint::~BiometricsFingerprint() = default;
+
+Return<uint64_t> BiometricsFingerprint::setNotify(
+        const sp<IBiometricsFingerprintClientCallback>& client) {
+    if (!client) return 0;
+    auto callback = sp<OplusCallback>::make(client);
+    if (!client->linkToDeath(callback, 0).withDefault(false)) return 0;
+    auto id = mHal->setNotify(callback).withDefault(0);
+    if (id) {
+        if (mCallback) mCallback->reset();
+        mCallback = callback;
+    }
+    return id;
+}
+
+Return<uint64_t> BiometricsFingerprint::preEnroll() {
+    return mHal->preEnroll().withDefault(0);
+}
+
+Return<RequestStatus> BiometricsFingerprint::enroll(const hidl_array<uint8_t, 69>& hat,
+                                                    uint32_t gid, uint32_t timeout) {
+    if (!mCallback) return RequestStatus::SYS_EINVAL;
+    return mCallback->start(Operation::Enroll, [&] { return mHal->enroll(hat, gid, timeout); });
+}
+
+Return<RequestStatus> BiometricsFingerprint::postEnroll() {
+    if (mCallback) mCallback->reset();
+    return statusOf(mHal->postEnroll());
+}
+
+Return<uint64_t> BiometricsFingerprint::getAuthenticatorId() {
+    return mHal->getAuthenticatorId().withDefault(0);
+}
+
+Return<RequestStatus> BiometricsFingerprint::cancel() {
+    if (mCallback) mCallback->reset();
+    return statusOf(mHal->cancel());
+}
+
+Return<RequestStatus> BiometricsFingerprint::enumerate() {
+    if (!mCallback) return RequestStatus::SYS_EINVAL;
+    return mCallback->start(Operation::Enumerate, [&] { return mHal->enumerate(); });
+}
+
+Return<RequestStatus> BiometricsFingerprint::remove(uint32_t gid, uint32_t fid) {
+    return statusOf(mHal->remove(gid, fid));
+}
+
+Return<RequestStatus> BiometricsFingerprint::setActiveGroup(uint32_t gid,
+                                                            const hidl_string& path) {
+    return statusOf(mHal->setActiveGroup(gid, path));
+}
+
+Return<RequestStatus> BiometricsFingerprint::authenticate(uint64_t operationId, uint32_t gid) {
+    if (!mCallback) return RequestStatus::SYS_EINVAL;
+    return mCallback->start(Operation::Authenticate,
+                            [&] { return mHal->authenticate(operationId, gid); });
+}
 
 Return<bool> BiometricsFingerprint::isUdfps(uint32_t) {
     return true;
 }
 
 Return<void> BiometricsFingerprint::onFingerDown(uint32_t, uint32_t, float, float) {
-    set(DIMLAYER_PATH, 1);
-    set(FP_PRESS_PATH, 1);
     return Void();
 }
 
 Return<void> BiometricsFingerprint::onFingerUp() {
-    set(FP_PRESS_PATH, 0);
     return Void();
 }
 
-Return<uint64_t> BiometricsFingerprint::setNotify(
-        const sp<IBiometricsFingerprintClientCallback>& clientCallback) {
-    ALOGE("setNotify");
-    mOplusClientCallback = new OplusClientCallback(clientCallback);
-    return mOplusBiometricsFingerprint->setNotify(mOplusClientCallback);
-}
-
-Return<RequestStatus> BiometricsFingerprint::OplusToAOSPRequestStatus(vendor::oplus::hardware::biometrics::fingerprint::V2_1::RequestStatus req) {
-    switch(req) {
-        case vendor::oplus::hardware::biometrics::fingerprint::V2_1::RequestStatus::SYS_UNKNOWN: return RequestStatus::SYS_UNKNOWN;
-        case vendor::oplus::hardware::biometrics::fingerprint::V2_1::RequestStatus::SYS_OK: return RequestStatus::SYS_OK;
-        case vendor::oplus::hardware::biometrics::fingerprint::V2_1::RequestStatus::SYS_ENOENT: return RequestStatus::SYS_ENOENT;
-        case vendor::oplus::hardware::biometrics::fingerprint::V2_1::RequestStatus::SYS_EINTR: return RequestStatus::SYS_EINTR;
-        case vendor::oplus::hardware::biometrics::fingerprint::V2_1::RequestStatus::SYS_EIO: return RequestStatus::SYS_EIO;
-        case vendor::oplus::hardware::biometrics::fingerprint::V2_1::RequestStatus::SYS_EAGAIN: return RequestStatus::SYS_EAGAIN;
-        case vendor::oplus::hardware::biometrics::fingerprint::V2_1::RequestStatus::SYS_ENOMEM: return RequestStatus::SYS_ENOMEM;
-        case vendor::oplus::hardware::biometrics::fingerprint::V2_1::RequestStatus::SYS_EACCES: return RequestStatus::SYS_EACCES;
-        case vendor::oplus::hardware::biometrics::fingerprint::V2_1::RequestStatus::SYS_EFAULT: return RequestStatus::SYS_EFAULT;
-        case vendor::oplus::hardware::biometrics::fingerprint::V2_1::RequestStatus::SYS_EBUSY: return RequestStatus::SYS_EBUSY;
-        case vendor::oplus::hardware::biometrics::fingerprint::V2_1::RequestStatus::SYS_EINVAL: return RequestStatus::SYS_EINVAL;
-        case vendor::oplus::hardware::biometrics::fingerprint::V2_1::RequestStatus::SYS_ENOSPC: return RequestStatus::SYS_ENOSPC;
-        case vendor::oplus::hardware::biometrics::fingerprint::V2_1::RequestStatus::SYS_ETIMEDOUT: return RequestStatus::SYS_ETIMEDOUT;
-        default:
-            return RequestStatus::SYS_UNKNOWN;
-    }
-}
-
-Return<uint64_t> BiometricsFingerprint::preEnroll()  {
-    ALOGE("preEnroll");
-    return mOplusBiometricsFingerprint->preEnroll();
-}
-
-Return<RequestStatus> BiometricsFingerprint::enroll(const hidl_array<uint8_t, 69>& hat,
-    uint32_t gid, uint32_t timeoutSec)  {
-    if (!mFodCircleVisible) {
-        dcDimState = get(DC_DIM_PATH, 0);
-        set(DC_DIM_PATH, 0);
-    }
-    if (get(POWER_STATUS, 3) || get(POWER_STATUS, 4)) {
-	    set(NOTIFY_BLANK_PATH, 1);
-        set(AOD_MODE_PATH, 0);
-	}
-    mFodCircleVisible = true;
-    set(DIMLAYER_PATH, 1);
-    return OplusToAOSPRequestStatus(mOplusBiometricsFingerprint->enroll(hat, gid, timeoutSec));
-}
-
-Return<RequestStatus> BiometricsFingerprint::postEnroll()  {
-    if (mFodCircleVisible) {
-        set(DC_DIM_PATH, dcDimState);
-    }
-
-    set(DIMLAYER_PATH, 0);
-	set(FP_PRESS_PATH, 0);
-    mFodCircleVisible = false;
-    return OplusToAOSPRequestStatus(mOplusBiometricsFingerprint->postEnroll());
-}
-
-Return<uint64_t> BiometricsFingerprint::getAuthenticatorId()  {
-    ALOGE("getAuthId");
-    return mOplusBiometricsFingerprint->getAuthenticatorId();
-}
-
-Return<RequestStatus> BiometricsFingerprint::cancel()  {
-    if (mFodCircleVisible) {
-        set(DC_DIM_PATH, dcDimState);
-    }
-
-    set(DIMLAYER_PATH, 0);
-	set(FP_PRESS_PATH, 0);
-    mFodCircleVisible = false;
-
-    if (mOplusBiometricsFingerprint->cancel() == vendor::oplus::hardware::biometrics::fingerprint::V2_1::RequestStatus::SYS_OK) {
-        mOplusClientCallback->onError(mOplusBiometricsFingerprint->setNotify(mOplusClientCallback), vendor::oplus::hardware::biometrics::fingerprint::V2_1::FingerprintError::ERROR_CANCELED, 0);
-    }
-    return OplusToAOSPRequestStatus(mOplusBiometricsFingerprint->cancel());
-}
-
-Return<RequestStatus> BiometricsFingerprint::enumerate()  {
-	RequestStatus ret = OplusToAOSPRequestStatus(mOplusBiometricsFingerprint->enumerate());
-    ALOGE("ENUMERATING!");
-	mOplusBiometricsFingerprint->setActiveGroup(lastGid, lastStorePath);
-    return ret;
-}
-
-Return<RequestStatus> BiometricsFingerprint::remove(uint32_t gid, uint32_t fid)  {
-    ALOGE("remove");
-    return OplusToAOSPRequestStatus(mOplusBiometricsFingerprint->remove(gid, fid));
-}
-
-Return<RequestStatus> BiometricsFingerprint::setActiveGroup(uint32_t gid,
-    const hidl_string& storePath)  {
-    ALOGE("setActiveGroup");
-	lastStorePath = storePath;
-	lastGid = gid;
-    return OplusToAOSPRequestStatus(mOplusBiometricsFingerprint->setActiveGroup(gid, storePath));
-}
-
-Return<RequestStatus> BiometricsFingerprint::authenticate(uint64_t operationId, uint32_t gid)  {
-    if (!mFodCircleVisible) {
-        dcDimState = get(DC_DIM_PATH, 0);
-        set(DC_DIM_PATH, 0);
-    }
-    mFodCircleVisible = true;
-
-    set(DIMLAYER_PATH, 1);
-	set(FP_PRESS_PATH, 0);
-    ALOGE("auth");
-    return OplusToAOSPRequestStatus(mOplusBiometricsFingerprint->authenticate(operationId, gid));
-}
-
-}  // namespace implementation
-}  // namespace V2_3
-}  // namespace fingerprint
-}  // namespace biometrics
-}  // namespace hardware
-}  // namespace android
+}  // namespace android::hardware::biometrics::fingerprint::V2_3::implementation

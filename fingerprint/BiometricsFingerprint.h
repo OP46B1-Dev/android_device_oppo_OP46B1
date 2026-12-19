@@ -17,37 +17,21 @@
 #ifndef ANDROID_HARDWARE_BIOMETRICS_FINGERPRINT_V2_3_BIOMETRICSFINGERPRINT_H
 #define ANDROID_HARDWARE_BIOMETRICS_FINGERPRINT_V2_3_BIOMETRICSFINGERPRINT_H
 
-#include <log/log.h>
-#include <android/log.h>
-#include <hardware/hardware.h>
-#include <hardware/fingerprint.h>
-#include <hidl/MQDescriptor.h>
-#include <hidl/Status.h>
 #include <android/hardware/biometrics/fingerprint/2.3/IBiometricsFingerprint.h>
-#include <android/hardware/biometrics/fingerprint/2.1/types.h>
 #include <vendor/oplus/hardware/biometrics/fingerprint/2.1/IBiometricsFingerprint.h>
 
-namespace android {
-namespace hardware {
-namespace biometrics {
-namespace fingerprint {
-namespace V2_3 {
-namespace implementation {
+namespace android::hardware::biometrics::fingerprint::V2_3::implementation {
 
-using ::android::hardware::biometrics::fingerprint::V2_3::IBiometricsFingerprint;
-using ::android::hardware::biometrics::fingerprint::V2_1::IBiometricsFingerprintClientCallback;
-using ::android::hardware::biometrics::fingerprint::V2_1::RequestStatus;
-using ::android::hardware::Return;
-using ::android::hardware::Void;
-using ::android::hardware::hidl_vec;
-using ::android::hardware::hidl_string;
-using ::android::OK;
-using ::android::sp;
-using ::android::status_t;
+namespace oplus = ::vendor::oplus::hardware::biometrics::fingerprint::V2_1;
+using V2_1::IBiometricsFingerprintClientCallback;
+using V2_1::RequestStatus;
 
-struct BiometricsFingerprint : public IBiometricsFingerprint {
+class OplusCallback;
+
+class BiometricsFingerprint final : public IBiometricsFingerprint {
 public:
-    BiometricsFingerprint();
+    explicit BiometricsFingerprint(const sp<oplus::IBiometricsFingerprint>& hal);
+    ~BiometricsFingerprint() override;
 
     // Methods from ::android::hardware::biometrics::fingerprint::V2_3::IBiometricsFingerprint follow.
     Return<uint64_t> setNotify(const sp<IBiometricsFingerprintClientCallback>& clientCallback) override;
@@ -65,16 +49,10 @@ public:
     Return<void> onFingerUp() override;
 
 private:
-    sp<vendor::oplus::hardware::biometrics::fingerprint::V2_1::IBiometricsFingerprint> mOplusBiometricsFingerprint;
-    sp<vendor::oplus::hardware::biometrics::fingerprint::V2_1::IBiometricsFingerprintClientCallback> mOplusClientCallback;
-    static Return<RequestStatus> OplusToAOSPRequestStatus(vendor::oplus::hardware::biometrics::fingerprint::V2_1::RequestStatus req);
+    const sp<oplus::IBiometricsFingerprint> mHal;
+    sp<OplusCallback> mCallback;
 };
 
-}  // namespace implementation
-}  // namespace V2_3
-}  // namespace fingerprint
-}  // namespace biometrics
-}  // namespace hardware
-}  // namespace android
+}  // namespace android::hardware::biometrics::fingerprint::V2_3::implementation
 
 #endif  // ANDROID_HARDWARE_BIOMETRICS_FINGERPRINT_V2_3_BIOMETRICSFINGERPRINT_H

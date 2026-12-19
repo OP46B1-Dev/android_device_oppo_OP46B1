@@ -12,8 +12,7 @@ type hal_orms_hwservice, hwservice_manager_type;
 type hal_commondcs_hwservice, hwservice_manager_type;
 allow hal_fingerprint_default { hal_orms_hwservice hal_commondcs_hwservice }:hwservice_manager find;
 
-allow hal_fingerprint_default vendor_sysfs_graphics:dir search;
-allow hal_fingerprint_default vendor_sysfs_graphics:file rw_file_perms;
+allow hal_fingerprint_default vendor_sysfs_fingerprint_hbm:file w_file_perms;
 
 allow hal_fingerprint_default vendor_xdsp_device:chr_file rw_file_perms;
 

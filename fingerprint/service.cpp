@@ -21,41 +21,20 @@
 
 #include "BiometricsFingerprint.h"
 
-using android::hardware::biometrics::fingerprint::V2_3::IBiometricsFingerprint;
-using android::hardware::biometrics::fingerprint::V2_3::implementation::BiometricsFingerprint;
-using android::hardware::configureRpcThreadpool;
-using android::hardware::joinRpcThreadpool;
-using android::OK;
-using android::sp;
-using android::status_t;
+using namespace android::hardware::biometrics::fingerprint::V2_3::implementation;
 
 int main() {
-    sp<BiometricsFingerprint> biometricsFingerprint;
-    status_t status;
-
-    LOG(INFO) << "Fingerprint HAL Adapter service is starting.";
-
-    biometricsFingerprint = new BiometricsFingerprint();
-    if (biometricsFingerprint == nullptr) {
-        LOG(ERROR) << "Can not create an instance of Fingerprint HAL Adapter BiometricsFingerprint Iface, exiting.";
-        goto shutdown;
+    android::hardware::configureRpcThreadpool(1, true /* callerWillJoin */);
+    auto hal = oplus::IBiometricsFingerprint::getService();
+    if (hal == nullptr) {
+        LOG(ERROR) << "Cannot connect to the OPlus fingerprint HAL";
+        return 1;
     }
-
-    configureRpcThreadpool(1, true /*callerWillJoin*/);
-
-    status = biometricsFingerprint->registerAsService();
-    if (status != OK) {
-        LOG(ERROR) << "Could not register service for Fingerprint HAL Adapter BiometricsFingerprint Iface ("
-                   << status << ")";
-        goto shutdown;
+    auto adapter = android::sp<BiometricsFingerprint>::make(hal);
+    if (adapter->registerAsService() != android::OK) {
+        LOG(ERROR) << "Cannot register the fingerprint adapter";
+        return 1;
     }
-
-    LOG(INFO) << "Fingerprint HAL Adapter service is ready.";
-    joinRpcThreadpool();
-    // Should not pass this line
-
-shutdown:
-    // In normal operation, we don't expect the thread pool to shutdown
-    LOG(ERROR) << "Fingerprint HAL Adapter service is shutting down.";
+    android::hardware::joinRpcThreadpool();
     return 1;
 }

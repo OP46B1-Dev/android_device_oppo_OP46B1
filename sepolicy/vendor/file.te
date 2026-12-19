@@ -6,6 +6,7 @@ type vendor_sysfs_als_backlight, sysfs_type, fs_type;
 type vendor_sysfs_panel_blank, sysfs_type, fs_type;
 
 # Fingerprint
+type vendor_sysfs_fingerprint_hbm, sysfs_type, fs_type;
 type vendor_proc_fingerprint, fs_type, proc_type;
 
 # Power
