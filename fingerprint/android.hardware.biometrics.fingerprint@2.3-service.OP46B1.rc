@@ -1,3 +1,6 @@
+on init
+    chown system system /sys/devices/platform/soc/soc:qcom,dsi-display-primary/fingerprint_hbm
+
 on post-fs-data
     # Fingerprint dirs (Common)
     mkdir /data/vendor/fingerprint 0770 system system
@@ -8,31 +11,16 @@ on post-fs-data
     mkdir /data/system/gf_data 0700 system system
     mkdir /data/images 0700 system system
 
-    # For FOD (Common)
-    chown system system /sys/kernel/oppo_display/hbm
-
-on boot
-    chmod 0660 /sys/kernel/oppo_display/notify_fppress
-    chmod 0660 /sys/kernel/oppo_display/dimlayer_hbm
-    chmod 0660 /sys/kernel/oppo_display/notify_panel_blank
-    chmod 0660 /sys/kernel/oppo_display/aod_light_mode_set
-    chmod 0660 /sys/kernel/oppo_display/power_status
-    chmod 0660 /sys/kernel/oppo_display/dimlayer_bl_en
-    chown system system /sys/kernel/oppo_display/notify_fppress
-    chown system system /sys/kernel/oppo_display/dimlayer_hbm
-    chown system system /sys/kernel/oppo_display/notify_panel_blank
-    chown system system /sys/kernel/oppo_display/aod_light_mode_set
-    chown system system /sys/kernel/oppo_display/power_status
-    chown system system /sys/kernel/oppo_display/dimlayer_bl_en
-
 service vendor.fps_hal /odm/bin/hw/vendor.oplus.hardware.biometrics.fingerprint@2.1-service
+    interface vendor.oplus.hardware.biometrics.fingerprint@2.1::IBiometricsFingerprint default
     class late_start
     user system
     group system input uhid
 
 service vendor.fps_hal.OP46B1 /odm/bin/hw/android.hardware.biometrics.fingerprint@2.3-service.OP46B1
     interface android.hardware.biometrics.fingerprint@2.3::IBiometricsFingerprint default
-    interface vendor.oplus.hardware.biometrics.fingerprint@2.1::IBiometricsFingerprint default
     class late_start
     user system
     group system input uhid
+    onrestart write /sys/devices/platform/soc/soc:qcom,dsi-display-primary/fingerprint_hbm 0
+    onrestart write /proc/touchpanel/fp_enable 0

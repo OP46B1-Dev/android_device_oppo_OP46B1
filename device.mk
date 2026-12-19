@@ -297,9 +297,6 @@ PRODUCT_BOOT_JARS += \
 PRODUCT_PACKAGES += \
     android.hardware.thermal-service.qti
 
-# UDFPS
-$(call soong_config_set,surfaceflinger,udfps_lib,//$(LOCAL_PATH):libudfps_extension.OP46B1)
-
 # USB
 PRODUCT_PACKAGES += \
     android.hardware.usb-service.qti \

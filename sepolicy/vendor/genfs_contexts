@@ -5,6 +5,7 @@ genfscon proc /touchpanel        u:object_r:vendor_proc_display:s0
 genfscon sysfs /devices/platform/soc/soc:qcom,dsi-display-primary/panel_blank    u:object_r:vendor_sysfs_panel_blank:s0
 
 # Fingerprint
+genfscon sysfs /devices/platform/soc/soc:qcom,dsi-display-primary/fingerprint_hbm    u:object_r:vendor_sysfs_fingerprint_hbm:s0
 genfscon proc /fp_id             u:object_r:vendor_proc_fingerprint:s0
 
 # USB

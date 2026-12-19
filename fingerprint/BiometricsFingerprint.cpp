@@ -22,16 +22,12 @@
 
 #include <inttypes.h>
 #include <unistd.h>
-#include <fstream>
+#include <android-base/file.h>
+#include <cerrno>
+#include <cstring>
+#include <mutex>
 
 #define FINGERPRINT_ACQUIRED_VENDOR 6
-
-#define FP_PRESS_PATH "/sys/kernel/oppo_display/notify_fppress"
-#define DIMLAYER_PATH "/sys/kernel/oppo_display/dimlayer_hbm"
-#define AOD_MODE_PATH "/sys/kernel/oppo_display/aod_light_mode_set"
-#define NOTIFY_BLANK_PATH "/sys/kernel/oppo_display/notify_panel_blank"
-#define POWER_STATUS "/sys/kernel/oppo_display/power_status"
-#define DC_DIM_PATH "/sys/kernel/oppo_display/dimlayer_bl_en"
 
 namespace android {
 namespace hardware {
@@ -40,41 +36,58 @@ namespace fingerprint {
 namespace V2_3 {
 namespace implementation {
 
-bool volatile dcDimState;
-bool volatile mFodCircleVisible;
+namespace {
+constexpr char kFpEnable[] = "/proc/touchpanel/fp_enable";
+
+enum class Operation { Idle, Authenticate, Enroll };
+std::mutex illuminationLock;
+Operation active = Operation::Idle;
+
+constexpr char kFingerprintHbm[] =
+        "/sys/devices/platform/soc/soc:qcom,dsi-display-primary/fingerprint_hbm";
+
+bool writeSwitch(const char* path, bool enabled) {
+    if (::android::base::WriteStringToFile(enabled ? "1" : "0", path)) return true;
+    ALOGE("Cannot set %s to %d: %s", path, enabled, strerror(errno));
+    return false;
+}
+
+// Never call through binder with illuminationLock held.
+bool startCapture(Operation op) {
+    std::lock_guard<std::mutex> lock(illuminationLock);
+    if (active != Operation::Idle || !writeSwitch(kFpEnable, true)) return false;
+    active = op;
+    return true;
+}
+
+void stopCapture(Operation op = Operation::Idle) {
+    std::lock_guard<std::mutex> lock(illuminationLock);
+    if (op != Operation::Idle && active != op) return;
+    active = Operation::Idle;
+    writeSwitch(kFingerprintHbm, false);
+    writeSwitch(kFpEnable, false);
+}
+
+void illuminate(bool pressed) {
+    std::lock_guard<std::mutex> lock(illuminationLock);
+    if (active != Operation::Idle) writeSwitch(kFingerprintHbm, pressed);
+}
+}  // namespace
+
 std::string lastStorePath;
 uint32_t lastGid;
 
 BiometricsFingerprint::BiometricsFingerprint() {
     mOplusBiometricsFingerprint = vendor::oplus::hardware::biometrics::fingerprint::V2_1::IBiometricsFingerprint::getService();
-    mFodCircleVisible = false;
+    stopCapture();
 }
-
-
-/*
- * Write value to path and close file.
- */
-template <typename T>
-static void set(const std::string& path, const T& value) {
-    std::ofstream file(path);
-    file << value;
-}
-
-template <typename T>
-static T get(const std::string& path, const T& def) {
-    std::ifstream file(path);
-    T result;
-
-    file >> result;
-    return file.fail() ? def : result;
-}
-
 
 class OplusClientCallback : public vendor::oplus::hardware::biometrics::fingerprint::V2_1::IBiometricsFingerprintClientCallback {
 public:
     OplusClientCallback(sp<android::hardware::biometrics::fingerprint::V2_1::IBiometricsFingerprintClientCallback> clientCallback) : mClientCallback(clientCallback) {}
     Return<void> onEnrollResult(uint64_t deviceId, uint32_t fingerId,
         uint32_t groupId, uint32_t remaining) {
+        if (remaining == 0) stopCapture(Operation::Enroll);
         return mClientCallback->onEnrollResult(deviceId, fingerId, groupId, remaining);
     }
 
@@ -85,22 +98,12 @@ public:
 
     Return<void> onAuthenticated(uint64_t deviceId, uint32_t fingerId, uint32_t groupId,
         const hidl_vec<uint8_t>& token) {
-        if (token.size() > 0) {
-            if (mFodCircleVisible) {
-                set(DC_DIM_PATH, dcDimState);
-            }
-
-            set(DIMLAYER_PATH, 0);
-            set(FP_PRESS_PATH, 0);
-            mFodCircleVisible = false;
-        }
-
-        ALOGE("onAuthenticated %lu %u %u, isAuthSucceed %d", deviceId, fingerId, groupId, token.size() > 0);
-        
+        if (fingerId != 0) stopCapture(Operation::Authenticate);
         return mClientCallback->onAuthenticated(deviceId, fingerId, groupId, token);
     }
 
     Return<void> onError(uint64_t deviceId, vendor::oplus::hardware::biometrics::fingerprint::V2_1::FingerprintError error, int32_t vendorCode) {
+        stopCapture();
         return mClientCallback->onError(deviceId, OplusToAOSPFingerprintError(error), vendorCode);
     }
 
@@ -181,13 +184,12 @@ Return<bool> BiometricsFingerprint::isUdfps(uint32_t) {
 }
 
 Return<void> BiometricsFingerprint::onFingerDown(uint32_t, uint32_t, float, float) {
-    set(DIMLAYER_PATH, 1);
-    set(FP_PRESS_PATH, 1);
+    illuminate(true);
     return Void();
 }
 
 Return<void> BiometricsFingerprint::onFingerUp() {
-    set(FP_PRESS_PATH, 0);
+    illuminate(false);
     return Void();
 }
 
@@ -225,28 +227,22 @@ Return<uint64_t> BiometricsFingerprint::preEnroll()  {
 
 Return<RequestStatus> BiometricsFingerprint::enroll(const hidl_array<uint8_t, 69>& hat,
     uint32_t gid, uint32_t timeoutSec)  {
-    if (!mFodCircleVisible) {
-        dcDimState = get(DC_DIM_PATH, 0);
-        set(DC_DIM_PATH, 0);
+    if (!startCapture(Operation::Enroll)) return RequestStatus::SYS_EIO;
+    auto result = mOplusBiometricsFingerprint->enroll(hat, gid, timeoutSec);
+    if (!result.isOk()) {
+        stopCapture(Operation::Enroll);
+        return RequestStatus::SYS_EIO;
     }
-    if (get(POWER_STATUS, 3) || get(POWER_STATUS, 4)) {
-	    set(NOTIFY_BLANK_PATH, 1);
-        set(AOD_MODE_PATH, 0);
-	}
-    mFodCircleVisible = true;
-    set(DIMLAYER_PATH, 1);
-    return OplusToAOSPRequestStatus(mOplusBiometricsFingerprint->enroll(hat, gid, timeoutSec));
+    RequestStatus status = OplusToAOSPRequestStatus(result);
+    if (status != RequestStatus::SYS_OK) stopCapture(Operation::Enroll);
+    return status;
 }
 
 Return<RequestStatus> BiometricsFingerprint::postEnroll()  {
-    if (mFodCircleVisible) {
-        set(DC_DIM_PATH, dcDimState);
-    }
-
-    set(DIMLAYER_PATH, 0);
-	set(FP_PRESS_PATH, 0);
-    mFodCircleVisible = false;
-    return OplusToAOSPRequestStatus(mOplusBiometricsFingerprint->postEnroll());
+    stopCapture();
+    auto result = mOplusBiometricsFingerprint->postEnroll();
+    if (!result.isOk()) return RequestStatus::SYS_EIO;
+    return OplusToAOSPRequestStatus(result);
 }
 
 Return<uint64_t> BiometricsFingerprint::getAuthenticatorId()  {
@@ -255,18 +251,10 @@ Return<uint64_t> BiometricsFingerprint::getAuthenticatorId()  {
 }
 
 Return<RequestStatus> BiometricsFingerprint::cancel()  {
-    if (mFodCircleVisible) {
-        set(DC_DIM_PATH, dcDimState);
-    }
-
-    set(DIMLAYER_PATH, 0);
-	set(FP_PRESS_PATH, 0);
-    mFodCircleVisible = false;
-
-    if (mOplusBiometricsFingerprint->cancel() == vendor::oplus::hardware::biometrics::fingerprint::V2_1::RequestStatus::SYS_OK) {
-        mOplusClientCallback->onError(mOplusBiometricsFingerprint->setNotify(mOplusClientCallback), vendor::oplus::hardware::biometrics::fingerprint::V2_1::FingerprintError::ERROR_CANCELED, 0);
-    }
-    return OplusToAOSPRequestStatus(mOplusBiometricsFingerprint->cancel());
+    stopCapture();
+    auto result = mOplusBiometricsFingerprint->cancel();
+    if (!result.isOk()) return RequestStatus::SYS_EIO;
+    return OplusToAOSPRequestStatus(result);
 }
 
 Return<RequestStatus> BiometricsFingerprint::enumerate()  {
@@ -290,16 +278,15 @@ Return<RequestStatus> BiometricsFingerprint::setActiveGroup(uint32_t gid,
 }
 
 Return<RequestStatus> BiometricsFingerprint::authenticate(uint64_t operationId, uint32_t gid)  {
-    if (!mFodCircleVisible) {
-        dcDimState = get(DC_DIM_PATH, 0);
-        set(DC_DIM_PATH, 0);
+    if (!startCapture(Operation::Authenticate)) return RequestStatus::SYS_EIO;
+    auto result = mOplusBiometricsFingerprint->authenticate(operationId, gid);
+    if (!result.isOk()) {
+        stopCapture(Operation::Authenticate);
+        return RequestStatus::SYS_EIO;
     }
-    mFodCircleVisible = true;
-
-    set(DIMLAYER_PATH, 1);
-	set(FP_PRESS_PATH, 0);
-    ALOGE("auth");
-    return OplusToAOSPRequestStatus(mOplusBiometricsFingerprint->authenticate(operationId, gid));
+    RequestStatus status = OplusToAOSPRequestStatus(result);
+    if (status != RequestStatus::SYS_OK) stopCapture(Operation::Authenticate);
+    return status;
 }
 
 }  // namespace implementation
