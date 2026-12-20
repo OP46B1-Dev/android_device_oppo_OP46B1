@@ -357,6 +357,9 @@ firmware_directories /mnt/vendor/persist/ /vendor/firmware_mnt/image/
 /dev/kmsg                                               0620   root       system
 
 # LED class devices
+/sys/class/leds/led:torch_0    brightness   0660    root      camera
+/sys/class/leds/led:torch_1    brightness   0660    root      camera
+/sys/class/leds/led:switch_0   brightness   0660    root      camera
 /sys/class/leds/red      delay_on     0640    system    system
 /sys/class/leds/red      delay_off    0640    system    system
 /sys/class/leds/red      breath       0640    system    system

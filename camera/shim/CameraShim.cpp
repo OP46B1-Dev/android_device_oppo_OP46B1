@@ -9,10 +9,12 @@
 #include <android/log.h>
 #include <dlfcn.h>
 #include <elf.h>
+#include <fcntl.h>
 #include <hardware/camera3.h>
 #include <hardware/camera_common.h>
 #include <link.h>
 #include <system/camera_metadata.h>
+#include <unistd.h>
 #include <vendor/oplus/hardware/camera/signal/1.0/types.h>
 
 #include <atomic>
@@ -22,6 +24,7 @@
 #include <cstring>
 #include <ctime>
 #include <memory>
+#include <mutex>
 #include <new>
 
 #include "SignalDispatcher.h"
@@ -340,6 +343,59 @@ int parseCameraId(const char* name) {
     return static_cast<int>(value);
 }
 
+// CamX still publishes torch transitions even though its /proc/qcom_flash
+// control is absent on 4.19. Keep its arbitration with camera open/close.
+int (*gOriginalSetCallbacks)(const camera_module_callbacks_t*) = nullptr;
+std::atomic<const camera_module_callbacks_t*> gCallbacks{nullptr};
+std::mutex gTorchMutex;
+bool gRearTorchEnabled = false;
+
+bool writeLed(const char* path, const char* value) {
+    const int fd = TEMP_FAILURE_RETRY(open(path, O_WRONLY | O_CLOEXEC));
+    if (fd < 0) {
+        __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, "open %s: %s", path, strerror(errno));
+        return false;
+    }
+    const auto size = std::strlen(value);
+    const auto rc = TEMP_FAILURE_RETRY(write(fd, value, size));
+    close(fd);
+    if (rc == static_cast<ssize_t>(size)) return true;
+    __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, "failed to write %s", path);
+    return false;
+}
+
+void cameraStatusChanged(const camera_module_callbacks_t*, int id, int status) {
+    const auto* callbacks = gCallbacks.load();
+    if (callbacks && callbacks->camera_device_status_change)
+        callbacks->camera_device_status_change(callbacks, id, status);
+}
+
+void torchStatusChanged(const camera_module_callbacks_t*, const char* name, int status) {
+    constexpr const char* kSwitch = "/sys/class/leds/led:switch_0/brightness";
+    if (parseCameraId(name) == 0) {
+        std::lock_guard lock(gTorchMutex);
+        if (status == TORCH_MODE_STATUS_AVAILABLE_ON && !gRearTorchEnabled) {
+            // Match the stock 60 mA per channel on the rear dual LED.
+            gRearTorchEnabled = writeLed("/sys/class/leds/led:torch_0/brightness", "60") &&
+                    writeLed("/sys/class/leds/led:torch_1/brightness", "60") &&
+                    writeLed(kSwitch, "1");
+            if (!gRearTorchEnabled) status = TORCH_MODE_STATUS_AVAILABLE_OFF;
+        } else if (status != TORCH_MODE_STATUS_AVAILABLE_ON && gRearTorchEnabled) {
+            // Only the switch retains its camera trigger when written with zero.
+            if (writeLed(kSwitch, "0")) gRearTorchEnabled = false;
+        }
+    }
+    const auto* callbacks = gCallbacks.load();
+    if (callbacks && callbacks->torch_mode_status_change)
+        callbacks->torch_mode_status_change(callbacks, name, status);
+}
+
+int setCallbacks(const camera_module_callbacks_t* callbacks) {
+    static const camera_module_callbacks_t proxy{cameraStatusChanged, torchStatusChanged};
+    gCallbacks.store(callbacks);
+    return gOriginalSetCallbacks(callbacks ? &proxy : nullptr);
+}
+
 int openCamera(const hw_module_t*, const char* name, hw_device_t** device) {
     const int result = gOriginalOpen(&gCameraModule->common, name, device);
     if (result != 0 || device == nullptr || *device == nullptr) {
@@ -434,6 +490,11 @@ void installCameraShim() {
     gOriginalOpen = gWrappedModuleMethods.open;
     gWrappedModuleMethods.open = openCamera;
     gCameraModule->common.methods = &gWrappedModuleMethods;
+    if (gCameraModule->common.module_api_version >= CAMERA_MODULE_API_VERSION_2_4 &&
+        gCameraModule->set_callbacks) {
+        gOriginalSetCallbacks = gCameraModule->set_callbacks;
+        gCameraModule->set_callbacks = setCallbacks;
+    }
     __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "camera.qcom camera3 shim installed");
 }
 

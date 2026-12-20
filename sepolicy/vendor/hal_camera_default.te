@@ -18,6 +18,8 @@ allow hal_camera_default self:capability sys_nice;
 set_prop(hal_camera_default, vendor_camera_prop)
 
 allow hal_camera_default proc:file rw_file_perms;
+allow hal_camera_default sysfs_leds:dir search;
+allow hal_camera_default vendor_sysfs_camera_torch:file { open write };
 
 hal_client_domain(hal_camera_default, hal_graphics_allocator)
 hal_client_domain(hal_camera_default, hal_oplus_camera_signal)

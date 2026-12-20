@@ -1,5 +1,6 @@
 # Camera
 type vendor_persist_camera_file, file_type;
+type vendor_sysfs_camera_torch, sysfs_type, fs_type;
 
 # Display
 type vendor_sysfs_als_backlight, sysfs_type, fs_type;
