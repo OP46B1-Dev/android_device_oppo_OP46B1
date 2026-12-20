@@ -258,7 +258,8 @@ PRODUCT_PACKAGES += \
 PRODUCT_PACKAGES += \
     android.hardware.sensors-service.multihal \
     sensors.oplus \
-    sensors.proximity.OP46B1
+    sensors.proximity.OP46B1 \
+    vendor.oplus.hardware.fusionlight-service.OP46B1
 
 # LiveDisplay
 PRODUCT_PACKAGES += vendor.lineage.livedisplay-service.sysfs

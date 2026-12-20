@@ -1,0 +1,18 @@
+type hal_oplus_fusionlight_default, domain, coredomain;
+type hal_oplus_fusionlight_default_exec, exec_type, system_file_type, file_type;
+
+init_daemon_domain(hal_oplus_fusionlight_default)
+hal_server_domain(hal_oplus_fusionlight_default, hal_oplus_fusionlight)
+hal_attribute_service(hal_oplus_fusionlight, hal_oplus_fusionlight_service)
+binder_use(hal_oplus_fusionlight_default)
+binder_call(hal_oplus_fusionlight_client, hal_oplus_fusionlight_server)
+
+# Sample a fixed crop in SurfaceFlinger and map the returned buffer locally.
+allow hal_oplus_fusionlight_default surfaceflinger_service:service_manager find;
+binder_call(hal_oplus_fusionlight_default, surfaceflinger)
+binder_call(surfaceflinger, hal_oplus_fusionlight_default)
+hal_client_domain(hal_oplus_fusionlight_default, hal_graphics_allocator)
+hwbinder_use(hal_oplus_fusionlight_default)
+allow hal_oplus_fusionlight_default { hal_graphics_allocator hal_graphics_composer }:fd use;
+# The in-process QTI mapper opens /dev/ion when importing the buffer.
+allow hal_oplus_fusionlight_default ion_device:chr_file r_file_perms;

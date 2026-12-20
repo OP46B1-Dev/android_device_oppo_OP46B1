@@ -1,0 +1,5 @@
+service op46b1.fusionlight /system_ext/bin/hw/vendor.oplus.hardware.fusionlight-service.OP46B1
+    interface aidl vendor.oplus.hardware.fusionlight.IFusionLight/default
+    class late_start
+    user graphics
+    group graphics

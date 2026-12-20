@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: Apache-2.0
+
+aidl_interface {
+    name: "vendor.oplus.hardware.fusionlight",
+    owner: "lineage",
+    vendor_available: true,
+    local_include_dir: "aidl",
+    srcs: ["aidl/vendor/oplus/hardware/fusionlight/*.aidl"],
+    stability: "vintf",
+    backend: {
+        cpp: { enabled: false },
+        java: { enabled: false },
+        ndk: { enabled: true },
+    },
+    versions_with_info: [
+        {
+            version: "1",
+            imports: [],
+        },
+    ],
+    frozen: true,
+}
+
+// Keep private SurfaceFlinger APIs on the framework side of the HAL boundary.
+cc_binary {
+    name: "vendor.oplus.hardware.fusionlight-service.OP46B1",
+    system_ext_specific: true,
+    relative_install_path: "hw",
+    srcs: ["Sampler.cpp"],
+    init_rc: ["fusionlight.rc"],
+    vintf_fragments: ["fusionlight.xml"],
+    shared_libs: [
+        "libbinder",
+        "libbinder_ndk",
+        "libgui",
+        "libui",
+        "libutils",
+        "vendor.oplus.hardware.fusionlight-V1-ndk",
+    ],
+}
