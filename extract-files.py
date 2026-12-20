@@ -90,6 +90,18 @@ blob_fixups: blob_fixups_user_type = {
         ),
     'vendor/etc/qdcm_calib_data_oppo18081samsung_ams641rw01_1080_2340_cmd_mode_dsi_panel.xml': blob_fixup()
         .patch_file('blob-patches/qdcm.py'),
+    'vendor/lib64/hw/android.hardware.bluetooth@1.0-impl-qti.so': blob_fixup()
+        # GENI UART PM ioctls moved in 4.19. Update both the callers (w1)
+        # and the ClockOperation dispatch comparisons (w8/w9).
+        # TIOCPMGET: 0x5441 -> 0x544d
+        .binary_regex_replace(rb'\x21\x88\x8a\x52', b'\xa1\x89\x8a\x52')
+        .binary_regex_replace(rb'\x28\x88\x8a\x52', b'\xa8\x89\x8a\x52')
+        # TIOCPMPUT: 0x5442 -> 0x544e
+        .binary_regex_replace(rb'\x41\x88\x8a\x52', b'\xc1\x89\x8a\x52')
+        .binary_regex_replace(rb'\x48\x88\x8a\x52', b'\xc8\x89\x8a\x52')
+        # TIOCPMACT: 0x5443 -> 0x544f
+        .binary_regex_replace(rb'\x61\x88\x8a\x52', b'\xe1\x89\x8a\x52')
+        .binary_regex_replace(rb'\x69\x88\x8a\x52', b'\xe9\x89\x8a\x52'),
     'vendor/lib64/hw/camera.qcom.so': blob_fixup()
         .add_needed('liboplus_camera_shim.so')
         .sig_replace(
