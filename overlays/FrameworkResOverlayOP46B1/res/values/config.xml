@@ -53,14 +53,6 @@
     <!-- Is the device capable of hot swapping an UICC Card -->
     <bool name="config_hotswapCapable">true</bool>
 
-    <!-- Stability requirements in milliseconds for accepting a new brightness level.  This is used
-         for debouncing the light sensor.  Different constants are used to debounce the light sensor
-         when adapting to brighter or darker environments.  This parameter controls how quickly
-         brightness changes occur in response to an observed change in light level that exceeds the
-         hysteresis threshold. -->
-    <integer name="config_autoBrightnessBrighteningLightDebounce">1000</integer>
-    <integer name="config_autoBrightnessDarkeningLightDebounce">4000</integer>
-
     <!-- AMS641RW01 accepts nonzero backlight levels from 3 to 1023.
          Keep the framework default of 102 on the legacy 1 to 255 scale. -->
     <item name="config_screenBrightnessSettingMinimumFloat" format="float" type="dimen">0.00293255</item>
