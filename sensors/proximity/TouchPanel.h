@@ -31,6 +31,7 @@ class TouchPanel {
     void refreshAt(std::chrono::steady_clock::time_point deadline);
     // Retry an unsuccessful backend operation without calling into the HAL inline.
     void requestRetry();
+    bool isDisplayOn() const;
     Power power() const;
     std::chrono::milliseconds wakeGrace() const;
     // Call without holding locks required by the callbacks.

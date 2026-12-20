@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#include "FusionLight.h"
 #include "TouchPanel.h"
 
 #include <V2_0/SubHal.h>
@@ -96,6 +97,10 @@ class ProximitySubHal final : public ISensorsSubHal {
             int standardWakeIr = -1;
             for (const auto& info : sensors) {
                 used.insert(info.sensorHandle);
+                if (info.type == SensorType::LIGHT &&
+                    !(info.flags & SensorFlagBits::WAKE_UP)) {
+                    mLightHandle = info.sensorHandle;
+                }
                 if (info.type == SensorType::PROXIMITY) {
                     if (info.flags & SensorFlagBits::WAKE_UP) standardWakeIr = info.sensorHandle;
                     mHidden.insert(info.sensorHandle);
@@ -153,6 +158,9 @@ class ProximitySubHal final : public ISensorsSubHal {
             mCachedIr.reset();
             mLastDistance.reset();
         }
+        mFusionLight.setEnabled(false);
+        if (mWantLight) checked(mQti->activate(mLightHandle, false));
+        mWantLight = false;
         if (mIrOn) checked(mQti->activate(mIrHandle, false));
         mStartupLock.reset();
         mTouch.setEnabled(false);
@@ -179,6 +187,15 @@ class ProximitySubHal final : public ISensorsSubHal {
 
     Return<Result> activate(int32_t handle, bool enabled) override {
         if (handle < 0 || mHidden.count(handle)) return Result::BAD_VALUE;
+        if (handle == mLightHandle) {
+            std::lock_guard lock(mControl);
+            Result result = checked(mQti->activate(handle, enabled));
+            if (result == Result::OK) {
+                mWantLight = enabled;
+                updateLight();
+            }
+            return result;
+        }
         if (handle != mIrHandle && handle != mLogicalHandle) return mQti->activate(handle, enabled);
         std::lock_guard lock(mControl);
         if (enabled && mMode != OperationMode::NORMAL && handle == mLogicalHandle) {
@@ -250,7 +267,10 @@ class ProximitySubHal final : public ISensorsSubHal {
         std::lock_guard lock(mControl);
         if (mode != mMode && mWantLogical) return Result::INVALID_OPERATION;
         Result result = checked(mQti->setOperationMode(mode));
-        if (result == Result::OK) mMode = mode;
+        if (result == Result::OK) {
+            mMode = mode;
+            updateLight();
+        }
         return result;
     }
 
@@ -305,8 +325,14 @@ class ProximitySubHal final : public ISensorsSubHal {
                mFlushTargets.end();
     }
 
+    void updateLight() {
+        mFusionLight.setEnabled(mWantLight && mMode == OperationMode::NORMAL &&
+                                mMonitoring && mTouch.isDisplayOn());
+    }
+
     void screenChanged() {
         std::lock_guard lock(mControl);
+        updateLight();
         if ((mWantLogical || mIrOn) && route() != Result::OK) {
             ALOGW("Unable to switch active proximity sensor; retrying");
             mTouch.requestRetry();
@@ -496,7 +522,8 @@ class ProximitySubHal final : public ISensorsSubHal {
         std::unique_lock lock(mEvents);
         if (mCallback.get() != &bridge) return;
         if (std::none_of(input.begin(), input.end(), [this](const auto& e) {
-                return e.sensorHandle == mIrHandle || mHidden.count(e.sensorHandle);
+                return e.sensorHandle == mIrHandle || e.sensorHandle == mLightHandle ||
+                       mHidden.count(e.sensorHandle);
             })) {
             bridge.outer->postEvents(input, std::move(wakelock));
             return;
@@ -507,6 +534,9 @@ class ProximitySubHal final : public ISensorsSubHal {
             if (e.sensorHandle != mIrHandle) {
                 if (mHidden.count(e.sensorHandle)) continue;
                 output.push_back(e);
+                if (e.sensorHandle == mLightHandle && e.sensorType == SensorType::LIGHT) {
+                    output.back().u.scalar = mFusionLight.correct(e.timestamp, e.u.scalar);
+                }
                 continue;
             }
             if (e.sensorType == SensorType::META_DATA) {
@@ -553,10 +583,12 @@ class ProximitySubHal final : public ISensorsSubHal {
     }
 
     ISensorsSubHal* const mQti;
+    FusionLight mFusionLight;
     TouchPanel mTouch;
     std::vector<SensorInfo> mList;
     int mLogicalHandle = 0x00fffffe;
     int mIrHandle = -1;
+    int mLightHandle = -1;
     SensorType mIrType = kInfraredType;
     std::unordered_set<int> mHidden;
     std::unordered_set<int> mStaticWakeHandles;
@@ -564,6 +596,7 @@ class ProximitySubHal final : public ISensorsSubHal {
     // Control calls and screen transitions can invoke the backend. Its callbacks only take mEvents.
     std::mutex mControl;
     bool mMonitoring = false;
+    bool mWantLight = false;
     bool mWantLogical = false;
     bool mWantRaw = false;
     bool mIrOn = false;

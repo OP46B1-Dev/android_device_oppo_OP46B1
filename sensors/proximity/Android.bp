@@ -6,6 +6,7 @@ cc_library_shared {
     vendor: true,
     compile_multilib: "64",
     srcs: [
+        "FusionLight.cpp",
         "ProximitySubHal.cpp",
         "TouchPanel.cpp",
     ],
@@ -17,10 +18,12 @@ cc_library_shared {
         "android.hardware.sensors@1.0",
         "android.hardware.sensors@2.0",
         "android.hardware.sensors@2.0-ScopedWakelock",
+        "libbinder_ndk",
         "libdl",
         "libhidlbase",
         "liblog",
         "libutils",
+        "vendor.oplus.hardware.fusionlight-V1-ndk",
     ],
     cflags: ["-DLOG_TAG=\"OP46B1Proximity\""],
 }

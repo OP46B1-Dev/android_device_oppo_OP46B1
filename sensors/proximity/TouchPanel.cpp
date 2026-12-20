@@ -110,6 +110,12 @@ void TouchPanel::stop() {
     mWakeFd.reset();
 }
 
+bool TouchPanel::isDisplayOn() const {
+    // The ALS needs only a valid display state, even when TP proximity is offline.
+    std::lock_guard lock(mMutex);
+    return mDisplayReady && readPower(openDisplay().get()) == Power::On;
+}
+
 Power TouchPanel::power() const {
     std::lock_guard lock(mMutex);
     if (!mDisplayReady) return Power::Unknown;

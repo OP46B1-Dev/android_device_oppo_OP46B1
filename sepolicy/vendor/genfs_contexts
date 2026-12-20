@@ -2,6 +2,7 @@
 genfscon proc /devinfo/lcd       u:object_r:vendor_proc_display:s0
 genfscon proc /devinfo/tp        u:object_r:vendor_proc_display:s0
 genfscon proc /touchpanel        u:object_r:vendor_proc_display:s0
+genfscon sysfs /devices/platform/soc/soc:qcom,dsi-display-primary/als_backlight  u:object_r:vendor_sysfs_als_backlight:s0
 genfscon sysfs /devices/platform/soc/soc:qcom,dsi-display-primary/panel_blank    u:object_r:vendor_sysfs_panel_blank:s0
 
 # Fingerprint

@@ -1,3 +1,6 @@
+hal_client_domain(hal_sensors_default, hal_oplus_fusionlight)
+
+allow hal_sensors_default vendor_sysfs_als_backlight:file r_file_perms;
 allow hal_sensors_default vendor_proc_display:dir search;
 allow hal_sensors_default vendor_proc_display:file rw_file_perms;
 allow hal_sensors_default vendor_sysfs_panel_blank:file r_file_perms;
