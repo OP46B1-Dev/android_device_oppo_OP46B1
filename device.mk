@@ -83,7 +83,10 @@ PRODUCT_PACKAGES += \
 
 # Fingerprint
 PRODUCT_PACKAGES += \
-    android.hardware.biometrics.fingerprint@2.3-service.OP46B1
+    android.hardware.biometrics.fingerprint@2.3-service.OP46B1 \
+    op46b1-fingerprint-display
+
+PRODUCT_SYSTEM_SERVER_JARS_EXTRA += system_ext:op46b1-fingerprint-display
 
 # GNSS configs
 PRODUCT_COPY_FILES += \

@@ -4,6 +4,10 @@
      SPDX-License-Identifier: Apache-2.0
 -->
 <resources>
+    <string-array name="config_deviceSpecificSystemServices" translatable="false">
+        <item>org.lineageos.op46b1.FingerprintDisplayService</item>
+    </string-array>
+
     <!-- This string array should be overridden by the device to present a list of network
          attributes.  This is used by the connectivity manager to decide which networks can coexist
          based on the hardware -->

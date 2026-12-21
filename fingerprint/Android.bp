@@ -38,3 +38,11 @@ cc_library_static {
         "generated_kernel_headers",
     ],
 }
+
+java_library {
+    name: "op46b1-fingerprint-display",
+    srcs: ["FingerprintDisplayService.java"],
+    libs: ["services.core"],
+    installable: true,
+    system_ext_specific: true,
+}

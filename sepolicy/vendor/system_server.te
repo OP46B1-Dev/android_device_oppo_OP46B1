@@ -1,0 +1,1 @@
+allow system_server vendor_sysfs_fingerprint_idle_hbm:file { getattr open write };

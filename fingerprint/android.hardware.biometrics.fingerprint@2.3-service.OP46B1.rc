@@ -1,5 +1,6 @@
 on init
     chown system system /sys/devices/platform/soc/soc:qcom,dsi-display-primary/fingerprint_hbm
+    chown system system /sys/devices/platform/soc/soc:qcom,dsi-display-primary/fingerprint_idle_hbm
 
 on post-fs-data
     # Fingerprint dirs (Common)
