@@ -6,6 +6,7 @@ cc_binary {
     relative_install_path: "hw",
     srcs: [
         "BiometricsFingerprint.cpp",
+        "FingerprintRefresh.cpp",
         "service.cpp",
     ],
     cflags: [
@@ -13,6 +14,7 @@ cc_binary {
     ],
     shared_libs: [
         "libcutils",
+        "libdisplayconfig.qti",
         "liblog",
         "libhidlbase",
         "libhardware",

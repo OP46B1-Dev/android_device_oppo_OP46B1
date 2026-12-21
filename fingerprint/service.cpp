@@ -19,9 +19,13 @@
 #include <android-base/logging.h>
 #include <hidl/HidlTransportSupport.h>
 
+#include <thread>
+
 #include "BiometricsFingerprint.h"
 
 using namespace android::hardware::biometrics::fingerprint::V2_3::implementation;
+
+void watchFingerprintRefresh();
 
 int main() {
     android::hardware::configureRpcThreadpool(1, true /* callerWillJoin */);
@@ -35,6 +39,7 @@ int main() {
         LOG(ERROR) << "Cannot register the fingerprint adapter";
         return 1;
     }
+    std::thread(watchFingerprintRefresh).detach();
     android::hardware::joinRpcThreadpool();
     return 1;
 }

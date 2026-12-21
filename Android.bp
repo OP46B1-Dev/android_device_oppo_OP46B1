@@ -10,6 +10,7 @@ soong_namespace {
         "hardware/google/pixel/power-libperfmgr",
         "hardware/lineage/interfaces/power-libperfmgr",
         "hardware/qcom-caf/common/libqti-perfd-client",
+        "vendor/qcom/opensource/display",
     ],
 }
 
