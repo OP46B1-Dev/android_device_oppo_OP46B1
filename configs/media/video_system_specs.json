@@ -5,7 +5,7 @@
 		},
 		"Presets": {
 			"enc_default_bframe_count": 1,
-			"enc_max_mbs_per_sec": 3110400
+			"enc_max_mbs_per_sec": 1216800
 		}
 	}
 }

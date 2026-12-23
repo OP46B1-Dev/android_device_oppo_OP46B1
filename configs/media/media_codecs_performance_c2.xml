@@ -22,23 +22,23 @@ limitations under the License.
 <MediaCodecs>
     <Encoders>
         <MediaCodec name="c2.qti.avc.encoder" type="video/avc" update="true">
-            <Limit name="measured-frame-rate-320x240" range="106-234" />
-            <Limit name="measured-frame-rate-720x480" range="64-140" />
-            <Limit name="measured-frame-rate-1280x720" range="26-56" />
-            <Limit name="measured-frame-rate-1920x1080" range="20-44" />
+            <Limit name="measured-frame-rate-320x240" range="238-238" />
+            <Limit name="measured-frame-rate-720x480" range="123-123" />
+            <Limit name="measured-frame-rate-1280x720" range="50-50" />
+            <Limit name="measured-frame-rate-1920x1080" range="16-40" />
         </MediaCodec>
         <MediaCodec name="c2.qti.hevc.encoder" type="video/hevc" update="true">
-            <Limit name="measured-frame-rate-320x240" range="126-278" />
-            <Limit name="measured-frame-rate-720x480" range="48-106" />
-            <Limit name="measured-frame-rate-1280x720" range="19-41" />
-            <Limit name="measured-frame-rate-1920x1080" range="17-37" />
-            <Limit name="measured-frame-rate-3840x2160" range="11-25" />
+            <Limit name="measured-frame-rate-320x240" range="226-226" />
+            <Limit name="measured-frame-rate-720x480" range="121-121" />
+            <Limit name="measured-frame-rate-1280x720" range="49-49" />
+            <Limit name="measured-frame-rate-1920x1080" range="16-45" />
+            <Limit name="measured-frame-rate-3840x2160" range="31-31" />
         </MediaCodec>
         <MediaCodec name="c2.qti.vp8.encoder" type="video/x-vnd.on2.vp8" update="true">
-            <Limit name="measured-frame-rate-320x180" range="107-236" />
-            <Limit name="measured-frame-rate-640x360" range="67-147" />
-            <Limit name="measured-frame-rate-1280x720" range="21-46" />
-            <Limit name="measured-frame-rate-1920x1080" range="18-41" />
+            <Limit name="measured-frame-rate-320x180" range="266-266" />
+            <Limit name="measured-frame-rate-640x360" range="165-165" />
+            <Limit name="measured-frame-rate-1280x720" range="49-49" />
+            <Limit name="measured-frame-rate-1920x1080" range="16-40" />
         </MediaCodec>
         <MediaCodec name="c2.android.avc.encoder" type="video/avc" update="true">
             <Limit name="measured-frame-rate-320x240" range="248-248" />
@@ -64,30 +64,31 @@ limitations under the License.
     </Encoders>
     <Decoders>
         <MediaCodec name="c2.qti.avc.decoder" type="video/avc" update="true">
-            <Limit name="measured-frame-rate-320x240" range="500-540" />
-            <Limit name="measured-frame-rate-720x480" range="98-217" />
-            <Limit name="measured-frame-rate-1280x720" range="98-216" />
-            <Limit name="measured-frame-rate-1920x1088" range="76-167" />
+            <Limit name="measured-frame-rate-320x240" range="651-656" />
+            <Limit name="measured-frame-rate-720x480" range="450-450" />
+            <Limit name="measured-frame-rate-1280x720" range="351-352" />
+            <Limit name="measured-frame-rate-1920x1088" range="161-162" />
         </MediaCodec>
         <MediaCodec name="c2.qti.hevc.decoder" type="video/hevc" update="true">
-            <Limit name="measured-frame-rate-352x288" range="620-780" />
-            <Limit name="measured-frame-rate-720x480" range="100-219" />
-            <Limit name="measured-frame-rate-1280x720" range="101-222" />
-            <Limit name="measured-frame-rate-1920x1080" range="118-259" />
-            <Limit name="measured-frame-rate-3840x2160" range="30-66" />
+            <Limit name="measured-frame-rate-352x288" range="258-615" />
+            <Limit name="measured-frame-rate-720x480" range="472-484" />
+            <Limit name="measured-frame-rate-640x480" range="555-556" />
+            <Limit name="measured-frame-rate-1280x720" range="206-288" />
+            <Limit name="measured-frame-rate-1920x1080" range="181-182" />
+            <Limit name="measured-frame-rate-3840x2160" range="52-52" />
         </MediaCodec>
         <MediaCodec name="c2.qti.vp8.decoder" type="video/x-vnd.on2.vp8" update="true">
-            <Limit name="measured-frame-rate-320x240" range="640-740" />
-            <Limit name="measured-frame-rate-640x360" range="657-789" />
-            <Limit name="measured-frame-rate-1280x720" range="131-289" />
-            <Limit name="measured-frame-rate-1920x1080" range="83-183" />
+            <Limit name="measured-frame-rate-320x240" range="337-337" />
+            <Limit name="measured-frame-rate-640x360" range="337-337" />
+            <Limit name="measured-frame-rate-1280x720" range="337-337" />
+            <Limit name="measured-frame-rate-1920x1080" range="248-248" />
         </MediaCodec>
         <MediaCodec name="c2.qti.vp9.decoder" type="video/x-vnd.on2.vp9" update="true">
-            <Limit name="measured-frame-rate-320x240" range="700-730" />
-            <Limit name="measured-frame-rate-640x360" range="600-660" />
-            <Limit name="measured-frame-rate-1280x720" range="94-207" />
-            <Limit name="measured-frame-rate-1920x1080" range="87-190" />
-            <Limit name="measured-frame-rate-3840x2160" range="20-44" />
+            <Limit name="measured-frame-rate-320x240" range="377-377" />
+            <Limit name="measured-frame-rate-640x360" range="323-323" />
+            <Limit name="measured-frame-rate-1280x720" range="262-262" />
+            <Limit name="measured-frame-rate-1920x1080" range="220-220" />
+            <Limit name="measured-frame-rate-3840x2160" range="51-51" />
         </MediaCodec>
         <MediaCodec name="c2.android.avc.decoder" type="video/avc" update="true">
             <Limit name="measured-frame-rate-320x240" range="122-122" />
