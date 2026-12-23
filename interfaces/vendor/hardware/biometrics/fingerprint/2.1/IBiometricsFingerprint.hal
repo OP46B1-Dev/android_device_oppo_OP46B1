@@ -49,7 +49,7 @@ interface IBiometricsFingerprint {
   continueIdentify() generates (RequestStatus debugErrno);
   getAlikeyStatus() generates (RequestStatus debugErrno);
   getEnrollmentTotalTimes() generates (RequestStatus debugErrno);
-  setScreenState(FingerprintScreenState ScreenState);
+  setScreenState(FingerprintScreenState screenState) generates (RequestStatus debugErrno);
   getEngineeringInfo(uint32_t info) generates (RequestStatus debugErrno);
   touchDown() generates (RequestStatus debugErrno);
   touchUp() generates (RequestStatus debugErrno);
