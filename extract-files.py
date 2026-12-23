@@ -86,6 +86,8 @@ blob_fixups: blob_fixups_user_type = {
         ),
     'system_ext/lib64/lib-imsvideocodec.so': blob_fixup()
         .add_needed('libgui_shim.so'),
+    'vendor/etc/qdcm_calib_data_oppo18081samsung_ams641rw01_1080_2340_cmd_mode_dsi_panel.xml': blob_fixup()
+        .patch_file('blob-patches/qdcm.py'),
     'vendor/lib64/hw/camera.qcom.so': blob_fixup()
         .add_needed('liboplus_camera_shim.so')
         .sig_replace(
