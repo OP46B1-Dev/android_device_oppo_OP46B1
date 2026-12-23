@@ -61,9 +61,15 @@
     <integer name="config_autoBrightnessBrighteningLightDebounce">1000</integer>
     <integer name="config_autoBrightnessDarkeningLightDebounce">4000</integer>
 
-    <item name="config_screenBrightnessSettingMinimumFloat" format="float" type="dimen">0.00293040</item>
+    <!-- AMS641RW01 accepts nonzero backlight levels from 3 to 1023.
+         Keep the framework default of 102 on the legacy 1 to 255 scale. -->
+    <item name="config_screenBrightnessSettingMinimumFloat" format="float" type="dimen">0.00293255</item>
     <item name="config_screenBrightnessSettingMaximumFloat" format="float" type="dimen">1.0</item>
-    <item name="config_screenBrightnessSettingDefaultFloat" format="float" type="dimen">0.26178266</item>
+    <item name="config_screenBrightnessSettingDefaultFloat" format="float" type="dimen">0.3976378</item>
+
+    <!-- Subtract two framework steps on timeout so the lowest automatic
+         brightness still leaves the panel lit until the screen turns off. -->
+    <item name="config_screenBrightnessMinimumDimAmountFloat" format="float" type="dimen">0.00787402</item>
 
     <!-- Array of light sensor lux values to define our levels for auto backlight brightness support.
          The N entries of this array define N + 1 control points as follows:
@@ -86,13 +92,12 @@
 
          Must be overridden in platform specific overlays -->
     <integer-array name="config_autoBrightnessLevels">
-        <item>10</item>
-        <item>30</item>
-        <item>60</item>
-        <item>100</item>
-        <item>150</item>
-        <item>210</item>
-        <item>255</item>
+        <item>20</item>
+        <item>45</item>
+        <item>350</item>
+        <item>1000</item>
+        <item>2000</item>
+        <item>4000</item>
     </integer-array>
 
     <!-- Array of output values for LCD backlight corresponding to the lux values
@@ -101,13 +106,12 @@
          The brightness values must be between 0 and 255 and be non-decreasing.
          This must be overridden in platform specific overlays -->
     <integer-array name="config_autoBrightnessLcdBacklightValues">
-        <item>10</item>
-        <item>20</item>
+        <item>4</item>
+        <item>4</item>
+        <item>6</item>
         <item>40</item>
-        <item>70</item>
-        <item>110</item>
-        <item>160</item>
-        <item>200</item>
+        <item>115</item>
+        <item>178</item>
         <item>255</item>
     </integer-array>
 
