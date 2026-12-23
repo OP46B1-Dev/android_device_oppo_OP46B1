@@ -260,9 +260,14 @@ PRODUCT_PACKAGES += \
     sensors.oplus \
     sensors.proximity.OP46B1
 
-PRODUCT_PACKAGES += \
-    vendor.lineage.livedisplay-service.OP46B1 \
-    vendor.lineage.touch-service.OP46B1
+# LiveDisplay
+PRODUCT_PACKAGES += vendor.lineage.livedisplay-service.sysfs
+
+$(call soong_config_set_bool,livedisplay_sysfs,enable_af,true)
+$(call soong_config_set_bool,livedisplay_sysfs,enable_se,true)
+
+# Touch
+PRODUCT_PACKAGES += vendor.lineage.touch-service.OP46B1
 
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/keylayout/touchpanel.kl:$(TARGET_COPY_OUT_SYSTEM)/usr/keylayout/touchpanel.kl
