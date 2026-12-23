@@ -27,33 +27,28 @@
 # OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN
 # IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #
-    for device in /sys/devices/platform/soc
-    do
-        #Enable mem_latency governor for L3, LLCC, and DDR scaling
-        for memlat in $device/*cpu*-lat/devfreq/*cpu*-lat
-        do
-            echo "mem_latency" > $memlat/governor
-            echo 10 > $memlat/polling_interval
-            echo 400 > $memlat/mem_latency/ratio_ceil
-        done
+# The devfreq nodes exist even when their hardware monitors fail to probe.
+configure_monitor() {
+    node=/sys/devices/platform/soc/soc:qcom,$1/devfreq/soc:qcom,$1
+    governor=$2
+    [ -r "$node/available_governors" ] || return 0
+    read -r governors < "$node/available_governors" || return
+    case " $governors " in
+        *" $governor "*)
+            echo "$governor" > "$node/governor" || return
+            [ "$1" = l3-cdsp ] && return 0
+            echo 10 > "$node/polling_interval"
+            if [ "$governor" = mem_latency ]; then
+                echo 400 > "$node/mem_latency/ratio_ceil"
+            fi
+            ;;
+    esac
+}
 
-        #Enable cdspl3 governor for L3 cdsp nodes
-        for l3cdsp in $device/*cdsp-cdsp-l3-lat/devfreq/*cdsp-cdsp-l3-lat
-        do
-            echo "userspace" > $l3cdsp/governor
-            echo "cdspl3" > $l3cdsp/governor
-        done
-
-        #Enable compute governor for gold latfloor
-        for latfloor in $device/*cpu-ddr-latfloor*/devfreq/*cpu-ddr-latfloor*
-        do
-            echo "compute" > $latfloor/governor
-            echo 10 > $latfloor/polling_interval
-        done
-
-        #Gold L3 ratio ceil
-        for l3gold in $device/*cpu4-cpu-l3-lat/devfreq/*cpu4-cpu-l3-lat
-        do
-            echo 4000 > $l3gold/mem_latency/ratio_ceil
-        done
-    done;
+for cpu in 0 6; do
+    configure_monitor "mincpu${cpu}bw" compute
+    configure_monitor "memlat-cpu$cpu" mem_latency
+    configure_monitor "l3-cpu$cpu" mem_latency
+done
+configure_monitor l3-cdsp userspace
+configure_monitor l3-cdsp cdspl3
