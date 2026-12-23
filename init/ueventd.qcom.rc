@@ -310,7 +310,7 @@ firmware_directories /mnt/vendor/persist/ /vendor/firmware_mnt/image/
 /sys/devices/virtual/net/bond0 queues/rx-0/rps_cpus 0660 system system
 
 # nfc permissions
-/dev/pn553                0660    nfc         nfc
+/dev/nq-nci               0660    nfc         nfc
 
 # fingerprint
 /dev/goodix_fp                    0660    system      system
